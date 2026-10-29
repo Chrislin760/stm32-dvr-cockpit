@@ -83,7 +83,12 @@ CarLights VehicleStatusDialog::readUi() const
 
 void VehicleStatusDialog::applyState(const CarLights &s, bool fault, bool fromBoard)
 {
+    // 接管状态切换的那一帧，把转向输入整体开/关一次。
+    // 不要每帧都调：applyState 是 10Hz，onOneSideChanged 里还会重画。
+    const bool changed = (fromBoard != m_fromBoard);
     m_fromBoard = fromBoard;
+    if (changed)
+        setTurnInputsEnabled(!fromBoard);
 
     if (fromBoard)
     {
@@ -111,6 +116,27 @@ void VehicleStatusDialog::applyState(const CarLights &s, bool fault, bool fromBo
     ui->brakeStateLabel->setText(s.brake ? QStringLiteral("刹车灯 · 亮")
                                          : QStringLiteral("刹车灯 · 关"));
     ui->faultBadge->setVisible(fault);
+}
+
+void VehicleStatusDialog::setTurnInputsEnabled(bool on)
+{
+    // 这一组全归板子：左/右转向复选框、"只开一侧"开关、左右单选
+    ui->oneSideCheck->setEnabled(on);
+
+    if (on)
+    {
+        // 交还给面板时，不能一律 setEnabled(true)：
+        // 两个复选框和两个单选按钮的可用性还受"只开一侧"的勾选状态管辖，
+        // 交给 onOneSideChanged() 按当前勾选情况重新分配。
+        onOneSideChanged();
+    }
+    else
+    {
+        ui->leftTurnCheck->setEnabled(false);
+        ui->rightTurnCheck->setEnabled(false);
+        ui->sideLeftRadio->setEnabled(false);
+        ui->sideRightRadio->setEnabled(false);
+    }
 }
 
 void VehicleStatusDialog::onUiToggled()

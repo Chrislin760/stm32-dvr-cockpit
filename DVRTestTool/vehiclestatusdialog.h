@@ -59,6 +59,19 @@ private slots:
     void onOneSideChanged();     // "只开一侧" 勾上/取消，或左/右换了
 
 private:
+    /**
+     * 转向灯这一组输入的可用性开关。
+     *
+     * 板子在线时 leftTurn / rightTurn 由板子上的物理按键（K1 / 编码器键）决定，
+     * readState() 里会被 boardState 覆盖。如果复选框还能点，用户点一下会看到
+     * 车身亮 100ms 然后被板子数据刷回去 —— 和方向盘按钮那个"闪一下弹回"一样。
+     * 所以板子在线时把这一组整体禁用，只留"显示"。
+     *
+     * 不受影响的部分：双闪 / 近光 / 远光 / 示廓 / 雾灯 / 手刹 / 车门 / 安全带
+     * —— 板子上没有对应传感器，仍然归面板管。
+     */
+    void setTurnInputsEnabled(bool on);
+
     Ui::VehicleStatusDialog *ui;
     bool m_fromBoard = false;    // 上一帧是不是板子说了算
 };

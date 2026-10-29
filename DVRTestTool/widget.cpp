@@ -307,6 +307,7 @@ void Widget::setSteerInputEnabled(bool on)
         ui->steerWheel,  ui->wheelDial,
         ui->leftBtn,     ui->rightBtn,    ui->resetBtn,
         ui->leftHardBtn, ui->rightHardBtn,
+        ui->accSlider,          // 油门也归板子（编码器），同样要挡
     };
     for (QWidget *w : ws)
     {
@@ -320,6 +321,8 @@ void Widget::setSteerInputEnabled(bool on)
             QStringLiteral("方向盘正由板子接管，断开板子后才能手动操作"));
         ui->wheelDial->setToolTip(
             QStringLiteral("方向盘正由板子接管，断开板子后才能手动操作"));
+        ui->accSlider->setToolTip(
+            QStringLiteral("油门正由板子上的编码器接管，断开板子后才能手动操作"));
     }
     else
     {
@@ -327,6 +330,7 @@ void Widget::setSteerInputEnabled(bool on)
             QStringLiteral("拖动方向盘，滚轮微调，双击回正"));
         ui->wheelDial->setToolTip(
             QStringLiteral("转角旋钮：拖动精调，滚轮微调"));
+        ui->accSlider->setToolTip(QString());
     }
 }
 
