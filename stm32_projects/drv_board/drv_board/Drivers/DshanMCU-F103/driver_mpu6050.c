@@ -32,6 +32,7 @@
 #include "stm32f1xx_hal.h"
 #include "driver_mpu6050.h"
 #include <math.h>
+#include <stdio.h>          /* printf —— 临时诊断输出用 */
 #include "semphr.h"
 static QueueHandle_t g_xQueueMPU6050; /* MPU6050队列 */
 
@@ -252,7 +253,16 @@ void MPU6050_ParseData(int16_t AccX, int16_t AccY, int16_t AccZ, int16_t GyroX, 
 {
 	if (result)
 	{
-		result->angle_x = (int32_t)(acos((double)((double)(AccX + MPU6050_X_ACCEL_OFFSET) / 16384.0)) * 57.29577);
+		/* ★ 夹紧到 acos 的定义域 [-1, 1]。
+		 *
+		 * 原厂写法直接 acos((AccX - 64)/16384.0)。AccX 满量程是 ±16384，
+		 * 加上零偏 -64 之后 ratio 可能变成 ±1.004 —— 超出定义域，acos 返回 NaN。
+		 * 把 NaN 强转成 int32_t 是【未定义行为】，实测会得到 0 或 INT_MIN，
+		 * 现象是"倾到某个角度，数值突然跳成乱码/变成 0"。 */
+		double ratio = ((double)AccX + MPU6050_X_ACCEL_OFFSET) / 16384.0;
+		if (ratio >  1.0) ratio =  1.0;
+		if (ratio < -1.0) ratio = -1.0;
+		result->angle_x = (int32_t)(acos(ratio) * 57.29577);
 	}
 }
 
@@ -282,26 +292,64 @@ void MPU6050_ParseData(int16_t AccX, int16_t AccY, int16_t AccZ, int16_t GyroX, 
  ***********************************************************************/
 void MPU6050_Task(void *params)
 {	
-    int16_t AccX;
+    int16_t AccX, AccY, AccZ;
 	struct mpu6050_data result;
 	int ret;
 	extern SemaphoreHandle_t g_i2cMutex;
+	int dbgCnt = 0;                 /* 诊断输出节拍计数 */
 
     
     while (1)
     {    
-		/* 读数据 */
+		/* 读数据：三轴都读，X 用来算角度，Y/Z 只给诊断输出用 */
 		xSemaphoreTake(g_i2cMutex, portMAX_DELAY);
-		ret = MPU6050_ReadData(&AccX, NULL, NULL, NULL, NULL, NULL);
+		ret = MPU6050_ReadData(&AccX, &AccY, &AccZ, NULL, NULL, NULL);
 		xSemaphoreGive(g_i2cMutex);
 		
         if (0 == ret)
 		{
 			/* 解析数据 */
-			MPU6050_ParseData(AccX, 0, 0, 0, 0, 0, &result);
+			MPU6050_ParseData(AccX, AccY, AccZ, 0, 0, 0, &result);
 
 			/* 写队列 */
 			xQueueSend(g_xQueueMPU6050, &result, 0);
+
+			/* ==================== 临时诊断输出（调通后删掉）====================
+			 * 每秒打一行原始三轴加速度 + 两个轴各自的倾角。
+			 *
+			 * 判读方法：
+			 *   ① 平放在桌上：X≈0  Y≈0  Z≈16300 左右 → I2C 通了
+			 *   ② 慢慢往各个方向倾斜，看哪一轴数值变化最大
+			 *        → 那一轴才是"能用来当方向盘"的轴
+			 *   ③ X/Y/Z 全是 0 或全是 -1(0xFFFF) → I2C 根本没读到数据，
+			 *      查 SCL/SDA 接线、3.3V 供电、AD0 是否接 GND
+			 *   ④ 直接打 "read FAIL" → 读寄存器返回错误，同上
+			 *
+			 * aX / aY 是用同一套 acos 公式分别按 X 轴和 Y 轴算出来的角度，
+			 * 看哪个跟手转动哪个就对了。
+			 * ================================================================ */
+			if (++dbgCnt >= 20)                 /* 20 × 50ms = 1 秒 */
+			{
+				dbgCnt = 0;
+				double rx = ((double)AccX + MPU6050_X_ACCEL_OFFSET) / 16384.0;
+				double ry = ((double)AccY + MPU6050_Y_ACCEL_OFFSET) / 16384.0;
+				if (rx >  1.0) rx =  1.0;
+				if (rx < -1.0) rx = -1.0;
+				if (ry >  1.0) ry =  1.0;
+				if (ry < -1.0) ry = -1.0;
+				printf("[MPU] X=%6d Y=%6d Z=%6d  aX=%3d aY=%3d\r\n",
+				       AccX, AccY, AccZ,
+				       (int)(acos(rx) * 57.29577),
+				       (int)(acos(ry) * 57.29577));
+			}
+		}
+		else
+		{
+			if (++dbgCnt >= 20)
+			{
+				dbgCnt = 0;
+				printf("[MPU] read FAIL, ret=%d\r\n", ret);
+			}
 		}
 		
 		/* delay */
