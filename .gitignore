@@ -52,3 +52,6 @@ desktop.ini
 *.db
 *.db-wal
 *.db-shm
+
+# qmake 生成的中间文件（tests 目录不是 build/ 命名，得单独忽略）
+.qmake.stash
