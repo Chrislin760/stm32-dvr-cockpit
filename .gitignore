@@ -44,3 +44,6 @@ desktop.ini
 
 # Qt Creator 自动保存
 *.autosave
+
+# Keil 无头编译日志（UV4 -b -o xxx.log）
+*.log
