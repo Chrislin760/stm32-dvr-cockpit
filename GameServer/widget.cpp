@@ -1,6 +1,7 @@
 #include "widget.h"
 #include "ui_widget.h"
 #include "sessionwindow.h"
+#include "dbworker.h"
 #include "protocol.h"
 
 #include <QSqlQuery>
@@ -41,6 +42,26 @@ Widget::Widget(QWidget *parent)
         QMessageBox::critical(this, "数据库",
                               "数据库打开失败：" + db.lastError().text());
         return;
+    }
+
+    // ---------- 1.1 让主线程和落库线程能同时读写 ----------
+    {
+        QSqlQuery pragma(db);
+
+        // WAL（Write-Ahead Logging）：读写不再互相阻塞。
+        // 默认的 delete 日志模式下，只要有一个连接在写，其他连接的读就会被挡住
+        // （反之亦然）。4-B 之后主线程要读（回填历史、导出 CSV），
+        // 工作线程要写，不开 WAL 就会频繁撞 SQLITE_BUSY。
+        //
+        // 它是【数据库文件】级别的持久设置，设一次就写进文件头，之后所有连接都生效，
+        // 所以这里设完，DbWorker 那边就不用重复设了（它只再确认一下实际模式）。
+        //
+        // 副作用：目录里会多出 car_data.db-wal 和 car_data.db-shm 两个文件，
+        // 这是正常的，不是垃圾文件，程序正常关闭时会自动合并回主库。
+        pragma.exec("PRAGMA journal_mode=WAL;");
+
+        // 这一条是【每个连接】各自的：撞锁时最多重试 3 秒，而不是立刻报错
+        pragma.exec("PRAGMA busy_timeout=3000;");
     }
 
     // ---------- 2. 建表（表已存在则跳过） ----------
@@ -90,7 +111,34 @@ Widget::Widget(QWidget *parent)
     // 不写 DEFAULT 的话，老数据行会变成 NULL，后面读出来要处理空值，很烦。
     migrateColumns();
 
-    // ---------- 3. 启动 TCP 服务 ----------
+    // ---------- 3. 启动落库线程（4-B） ----------
+    // 顺序很讲究：必须先建表/补列（上面两步，主线程做），再启动工作线程。
+    // 否则工作线程可能在表还不存在的时候就开始 INSERT。
+    //
+    // 注册 CarFrame 到元类型系统：跨线程的队列连接要把参数【拷贝】进事件队列，
+    // Qt 必须知道怎么构造/析构这个类型。不注册的后果是运行时报
+    //   QObject::connect: Cannot queue arguments of type 'CarFrame'
+    // 而且信号会被静默丢弃 —— 编译期完全看不出来，是典型的运行期坑。
+    qRegisterMetaType<CarFrame>("CarFrame");
+
+    m_dbWorker = new DbWorker("car_data.db");
+    m_dbWorker->moveToThread(&m_dbThread);       // ← 关键：之后它的槽都在新线程执行
+
+    // 线程启动 → 在工作线程里建数据库连接
+    connect(&m_dbThread, &QThread::started,  m_dbWorker, &DbWorker::openDb);
+    // 线程结束 → 在工作线程里关连接（finished 是在该线程里发出的，直连，能安全执行）
+    connect(&m_dbThread, &QThread::finished, m_dbWorker, &DbWorker::closeDb);
+
+    // 我 → 工作线程：投递要写的帧（跨线程，自动 Queued）
+    connect(this, &Widget::requestInsert, m_dbWorker, &DbWorker::insertFrame);
+    // 工作线程 → 我：写成功/失败的回执（跨线程，自动 Queued，回到主线程执行）
+    connect(m_dbWorker, &DbWorker::frameInserted, this, &Widget::onFrameInserted);
+    connect(m_dbWorker, &DbWorker::insertFailed,  this, &Widget::onInsertFailed);
+
+    m_dbThread.setObjectName("dbThread");
+    m_dbThread.start();
+
+    // ---------- 4. 启动 TCP 服务 ----------
     server = new QTcpServer(this);
     server->listen(QHostAddress::Any, GAME_PORT);
     connect(server, &QTcpServer::newConnection,
@@ -99,6 +147,24 @@ Widget::Widget(QWidget *parent)
 
 Widget::~Widget()
 {
+    // 关线程的顺序（错了会崩或卡死）：
+    //   ① quit()  → 让工作线程的事件循环退出（不会立刻返回）
+    //   ② wait()  → 阻塞等它真的结束，此时所有已排队的 insertFrame 都执行完了
+    //   ③ delete  → 现在才能安全删除 worker 对象
+    //
+    // 为什么必须先 wait 再 delete：
+    //   如果直接 delete，worker 可能正在另一个线程里执行 insertFrame，
+    //   对象被拆掉的同时成员被访问 → 段错误。这是多线程最经典的 crash。
+    //
+    // 为什么 wait() 不会卡很久：
+    //   队列里最多也就几帧（4-C2 之后 10 秒才一帧），每帧 6.9ms，最多几十毫秒。
+    if (m_dbThread.isRunning()) {
+        m_dbThread.quit();
+        m_dbThread.wait();          // 等它退出事件循环；closeDb 已由 finished 触发
+    }
+    delete m_dbWorker;
+    m_dbWorker = nullptr;
+
     if (db.isOpen()) db.close();
     delete ui;
 }
@@ -126,6 +192,10 @@ void Widget::newConnectionSlot()
     m_skipped       = 0;
     m_lastStoreTime = QDateTime();
 
+    // 接收缓冲区也要清空：上一条连接如果断在半帧上，
+    // 残留的半帧字节留着会毒化新连接的解析（第一帧直接被判长度非法）。
+    m_rxBuffer.clear();
+
     session = new SessionWindow(vehicleSocket);
     session->setAttribute(Qt::WA_DeleteOnClose);
     session->show();
@@ -144,17 +214,42 @@ void Widget::newConnectionSlot()
 void Widget::readyReadSlot()
 {
     if (!vehicleSocket) return;
-    QByteArray buf = vehicleSocket->readAll();
-    CarFrame f;
-    if (!deserializeFrame(buf, f))
-        return;                                  // 坏包直接丢，别往库里写垃圾
 
+    // 先全部追加到缓冲区，再按长度前缀切帧（见 protocol.h 的 takeFrames）。
+    m_rxBuffer.append(vehicleSocket->readAll());
+
+    QList<CarFrame> frames;
+    const int n = takeFrames(m_rxBuffer, frames);
+
+    if (n < 0) {
+        // 长度字段非法：字节流已经错位，继续解析只会产出垃圾数据。
+        // 断开这条连接，让 DVRTestTool 自己重连（它有自动重连逻辑）。
+        qWarning() << "帧同步失败，断开车辆连接";
+        vehicleSocket->abort();
+        return;
+    }
+
+    // ★ 关键：这里必须【循环处理每一帧】。
+    //   以前是"一次 readAll 当一帧"，粘包时后面的帧直接被丢掉，
+    //   而且不报错 —— 表现就是"偶尔少几条记录"，极难查。
+    for (const CarFrame& f : frames)
+        handleFrame(f);
+}
+
+/**
+ * 处理一帧：判断要不要落库、要不要转发。
+ *
+ * 从 readyReadSlot 拆出来，是因为一次 readyRead 可能送来多帧，
+ * 每一帧都要走一遍完整的"变化检测 + 落库 + 转发"流程。
+ */
+void Widget::handleFrame(const CarFrame& f)
+{
     const QDateTime now = QDateTime::currentDateTime();
     // 本帧时间戳，精确到毫秒，保证 100ms 一帧也能区分
     const QString time = now.toString("yyyy-MM-dd hh:mm:ss.zzz");
 
     // ------------------------------------------------------------------
-    // 4-C+ 变化触发存储：这一帧到底要不要落库？
+    // 4-C2 变化触发存储：这一帧到底要不要落库？
     //
     //   changed   = 和上一条【存下来的】状态不一样（或者是首帧，还没有基线）
     //   heartbeat = 距上次写库已经超过 HEARTBEAT_MS
@@ -166,16 +261,14 @@ void Widget::readyReadSlot()
                         || m_lastStoreTime.msecsTo(now) >= HEARTBEAT_MS;
 
     if (changed || heartbeat) {
-        // 基线只在【真的写进数据库】之后才更新。
-        // 如果这一帧写库失败（磁盘满、库文件被占用…），基线保持不动，
-        // 下一帧即使状态完全相同，也会重新走一次"变化/心跳"判断再试一遍
-        // —— 代价是失败期间每 100ms 重试一次，好处是不会一次失败就永久丢数据。
-        if (insertFrame(f, time)) {
-            if (session) session->appendRow(f, time);   // 表格只在写库成功时同步，保证两边行数一致
-            m_lastState     = f;
-            m_hasLast       = true;
-            m_lastStoreTime = now;
-        }
+        // 4-B：这里不再直接 INSERT，而是把帧【投递】给工作线程。
+        // emit 一个跨线程信号 = 把参数拷进事件队列，立刻返回（微秒级），
+        // 真正那 6.9ms 的 SQLite 写入发生在 DbWorker 所在的线程里。
+        emit requestInsert(f, time);
+
+        m_lastState     = f;
+        m_hasLast       = true;
+        m_lastStoreTime = now;
     } else {
         ++m_skipped;
     }
@@ -187,8 +280,28 @@ void Widget::readyReadSlot()
     // 仪表盘要的是"当前状态"，每帧都有它才能算出指针该停在哪；
     // 而且它是纯内存转发，不做任何持久化，不存在冗余问题。
     if (dashSocket && dashSocket->state() == QAbstractSocket::ConnectedState) {
-        dashSocket->write(serializeFrame(f));
+        dashSocket->write(packFrame(f));   // 转发也要带长度前缀，协议一致
     }
+}
+
+/**
+ * 工作线程写库成功后的回执（自动排队回到主线程执行）。
+ *
+ * 为什么表格更新要挂在"写库成功"上，而不是直接跟着 emit 走：
+ *   insertFrame 现在是异步的，主线程发完就返回，并不知道有没有写成功。
+ *   如果立刻 appendRow，一旦写库失败，表格里就会多出一行数据库里没有的记录，
+ *   "表格行数 = 数据库行数"这个不变量就破了（4-C2 的压缩率统计也依赖它）。
+ *   所以让 worker 写完再回来说一声，表格才动。
+ */
+void Widget::onFrameInserted(const CarFrame& f, const QString& time)
+{
+    if (session) session->appendRow(f, time);
+}
+
+void Widget::onInsertFailed(const QString& error)
+{
+    // 每 100ms 可能来一条，绝对不能弹窗（会刷屏卡死），只打到应用输出
+    qWarning() << "数据库插入失败：" << error;
 }
 
 /**
@@ -279,57 +392,4 @@ void Widget::migrateColumns()
         else
             qDebug() << "老库已补列:" << name;
     }
-}
-
-bool Widget::insertFrame(const CarFrame &f, const QString &time)
-{
-    QSqlQuery query;
-    query.prepare(
-        "INSERT INTO `car_data`"
-        "(time, speed, acc, brake, clutch, gear, wheel,"
-        " leftT, rightT, brakeL, lowB, highB,"
-        " hazard, drl, frontPos, rearPos, fog, handbrake,"
-        " doorFL, doorFR, doorRL, doorRR,"
-        " beltFL, beltFR, beltRL, beltRR, fault) "
-        "VALUES (:time, :speed, :acc, :brake, :clutch, :gear, :wheel,"
-        " :leftT, :rightT, :brakeL, :lowB, :highB,"
-        " :hazard, :drl, :frontPos, :rearPos, :fog, :handbrake,"
-        " :doorFL, :doorFR, :doorRL, :doorRR,"
-        " :beltFL, :beltFR, :beltRL, :beltRR, :fault)");
-
-    query.bindValue(":time", time);
-    query.bindValue(":speed", f.speed);
-    query.bindValue(":acc", f.acc);
-    query.bindValue(":brake", f.brake);
-    query.bindValue(":clutch", f.clutch);
-    query.bindValue(":gear", f.gear);
-    query.bindValue(":wheel", f.wheel);
-    query.bindValue(":leftT", f.leftTurn ? 1 : 0);
-    query.bindValue(":rightT", f.rightTurn ? 1 : 0);
-    query.bindValue(":brakeL", f.brakeLight ? 1 : 0);
-    query.bindValue(":lowB", f.lowBeam ? 1 : 0);
-    query.bindValue(":highB", f.highBeam ? 1 : 0);
-
-    query.bindValue(":hazard",   f.hazard   ? 1 : 0);
-    query.bindValue(":drl",      f.drl      ? 1 : 0);
-    query.bindValue(":frontPos", f.frontPos ? 1 : 0);
-    query.bindValue(":rearPos",  f.rearPos  ? 1 : 0);
-    query.bindValue(":fog",      f.fogLight ? 1 : 0);
-    query.bindValue(":handbrake",f.handbrake? 1 : 0);
-    query.bindValue(":doorFL",   f.doorFL   ? 1 : 0);
-    query.bindValue(":doorFR",   f.doorFR   ? 1 : 0);
-    query.bindValue(":doorRL",   f.doorRL   ? 1 : 0);
-    query.bindValue(":doorRR",   f.doorRR   ? 1 : 0);
-    query.bindValue(":beltFL",   f.beltFL   ? 1 : 0);
-    query.bindValue(":beltFR",   f.beltFR   ? 1 : 0);
-    query.bindValue(":beltRL",   f.beltRL   ? 1 : 0);
-    query.bindValue(":beltRR",   f.beltRR   ? 1 : 0);
-    query.bindValue(":fault",    f.fault    ? 1 : 0);
-
-    if (!query.exec()) {
-        // 每 100ms 写一帧，失败不能弹窗（会刷屏），只打印到应用输出面板
-        qWarning() << "数据库插入失败：" << query.lastError().text();
-        return false;
-    }
-    return true;
 }

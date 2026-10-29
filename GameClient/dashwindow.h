@@ -25,6 +25,11 @@ private slots:
 private:
     Ui::DashWindow *ui;
     QTcpSocket* socket;
+
+    // 接收缓冲区：TCP 是字节流，一次 readyRead 可能只有半帧，也可能好几帧粘一起。
+    // 所以不能"读一次当一帧"，必须攒到缓冲区里再按长度前缀切（见 protocol.h 的 takeFrames）。
+    QByteArray m_rxBuffer;
+
     void refresh(const CarFrame& f);
 };
 

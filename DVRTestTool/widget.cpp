@@ -239,7 +239,10 @@ void Widget::sendFrame()
     readState(f);
     if (board && board->isOpen())
         board->sendDownlink(f);
-    socket->write(serializeFrame(f));
+    // 发送必须用 packFrame（带 4 字节长度前缀），不能再用 serializeFrame 裸帧。
+    // 原因见 common/protocol.h 里"帧封装"那段：TCP 没有消息边界，
+    // 裸帧发出去对面没法判断一帧到哪里结束，一旦粘包就丢数据。
+    socket->write(packFrame(f));
 
     /* ---------- 4-A 皮肤：把这一帧的数据喂给三个可视化控件 ---------- */
     ui->speedLabel->setText(QString("%1 km/h").arg(f.speed, 0, 'f', 1));

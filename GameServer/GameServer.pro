@@ -9,10 +9,12 @@ CONFIG += c++17
 SOURCES += \
     main.cpp \
     sessionwindow.cpp \
+    dbworker.cpp \
     widget.cpp
 
 HEADERS += \
     sessionwindow.h \
+    dbworker.h \
     widget.h \
     ../common/protocol.h
 

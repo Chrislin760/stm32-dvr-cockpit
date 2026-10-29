@@ -1,5 +1,6 @@
 #include "dashwindow.h"
 #include "ui_dashwindow.h"
+#include <QDebug>
 
 DashWindow::DashWindow(QTcpSocket* sock, QWidget *parent)
     : QWidget(parent)
@@ -18,9 +19,26 @@ DashWindow::~DashWindow()
 
 void DashWindow::readyReadSlot()
 {
-    QByteArray buf = socket->readAll();
-    CarFrame f;
-    if(deserializeFrame(buf, f)) refresh(f);
+    // 先全部追加进缓冲区，再按长度前缀切帧。
+    // 一次可能切出 0 帧（只收到半个包头）、1 帧（正常）、或多帧（粘包）。
+    m_rxBuffer.append(socket->readAll());
+
+    QList<CarFrame> frames;
+    const int n = takeFrames(m_rxBuffer, frames);
+
+    if (n < 0) {
+        // 长度字段非法 = 字节流已经错位（多半是服务器/客户端版本不匹配）。
+        // 与其继续解析出乱七八糟的方向盘角度，不如断开，让上层重连。
+        qWarning() << "帧同步失败，断开连接";
+        socket->abort();
+        return;
+    }
+
+    // 只把【最后一帧】喂给界面：仪表盘显示的是"当前状态"，
+    // 中间那些帧如果一帧一帧刷，只会让界面白闪几次，没有意义。
+    // （注意这跟 GameServer 不一样 —— 那边每一帧都要落库，一帧都不能丢。）
+    if (!frames.isEmpty())
+        refresh(frames.last());
 }
 
 void DashWindow::refresh(const CarFrame& f)

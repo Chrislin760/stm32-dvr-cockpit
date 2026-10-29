@@ -47,3 +47,8 @@ desktop.ini
 
 # Keil 无头编译日志（UV4 -b -o xxx.log）
 *.log
+
+# SQLite 数据库与 WAL 附属文件（4-B 开 WAL 后会生成 -wal / -shm）
+*.db
+*.db-wal
+*.db-shm
