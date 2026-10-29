@@ -22,6 +22,9 @@ FORMS += \
 # 公共协议头放在 ../common，三个工程共用同一份
 INCLUDEPATH += $$PWD/../common
 
+# 公共资源（图片 + 主题）也放 ../common，一份两用
+RESOURCES += $$PWD/../common/resources.qrc
+
 # Default rules for deployment.
 qnx: target.path = /tmp/$${TARGET}/bin
 else: unix:!android: target.path = /opt/$${TARGET}/bin

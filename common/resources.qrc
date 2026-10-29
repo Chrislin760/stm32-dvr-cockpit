@@ -1,0 +1,13 @@
+<RCC>
+    <qresource prefix="/images">
+        <file alias="wheel.jpg">images/wheel.jpg</file>
+        <file alias="speed_dial.jpg">images/speed_dial.jpg</file>
+        <file alias="gear_plate.jpg">images/gear_plate.jpg</file>
+        <file alias="car_top.jpg">images/car_top.jpg</file>
+        <file alias="pedal.jpg">images/pedal.jpg</file>
+        <file alias="app_icon.jpg">images/app_icon.jpg</file>
+    </qresource>
+    <qresource prefix="/">
+        <file alias="theme.qss">theme.qss</file>
+    </qresource>
+</RCC>
