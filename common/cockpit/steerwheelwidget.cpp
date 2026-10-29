@@ -65,7 +65,7 @@ void SteerWheelWidget::paintEvent(QPaintEvent *)
     const QRectF box = QRectF(rect());
     const QPointF c  = box.center();
 
-    // 留 14px 给外圈金属环 + 12 点指针
+    // 留 14px 给外圈金属环
     const qreal r = wheelRadius();
     if (r < 20.0)
         return;
@@ -102,14 +102,9 @@ void SteerWheelWidget::paintEvent(QPaintEvent *)
     }
     p.restore();
 
-    // ---------- 3. 12 点回正标（固定不转） ----------
-    QPolygonF mark;
-    mark << QPointF(c.x() - r * 0.055, c.y() - r - 13.0)
-         << QPointF(c.x() + r * 0.055, c.y() - r - 13.0)
-         << QPointF(c.x(),              c.y() - r + 6.0);
-    p.setPen(Qt::NoPen);
-    p.setBrush(QColor(0xE5, 0x35, 0x2B));
-    p.drawPolygon(mark);
+    // 原来这里在 12 点位置画过一个红色三角（当"方向盘回正标记"用），
+    // 现在去掉了：方向盘自身有辐条和中间那圈金属，转没转正一眼就看得出，
+    // 那个三角纯属多余 —— 而且它画在外圈金属环外面，跟整个座舱的观感也不搭。
 }
 
 // ------------------------------------------------------------------
