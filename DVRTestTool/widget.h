@@ -60,8 +60,25 @@ private:
     QTcpSocket* socket;
     QTimer* sendTimer;
     int wheel=0;
-    float speed=0;
+
+    // 车辆当前速度（km/h）。它不是一个"用户随便设"的值，而是由下面的
+    // updateDynamics() 每帧积分算出来的 —— 和现实一样，你只能通过踏板/档位影响它。
+    double m_speed = 0.0;
+
     void readState(CarFrame& f);
+
+    /**
+     * 纵向动力学：根据油门/刹车/离合/档位/手刹 更新 m_speed。
+     *
+     * dt 是这一帧代表的真实时间（秒），从 sendTimer 的间隔算出来。
+     * 之所以要传 dt 而不是写死，是为了让"改发送频率"不会导致"车跑得更快"。
+     *
+     * 模型：发动机驱动力（低速扭矩限制 + 高速功率限制）
+     *     − 行驶阻力（滚动 + 风阻 + 发动机制动）
+     *     − 制动（脚刹 + 手刹）
+     * 详见 .cpp 里的实现说明。
+     */
+    void updateDynamics(CarFrame& f, double dt);
     BoardLink *board       = nullptr; // 串口封装对象
     BoardState boardState;            // 最近一次收到的板子状态
     bool boardOnline       = false;   // 板子当前是否在线
