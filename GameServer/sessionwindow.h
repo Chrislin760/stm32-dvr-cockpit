@@ -54,6 +54,15 @@ private slots:
 private:
     void updateCountLabel();     // 刷新"共 N 条记录"
 
+    /**
+     * 把一帧的 12 个字段填进【已存在的】第 row 行。
+     *
+     * 只填单元格，不插行、不滚动、不刷新标签 —— 这三件事由调用方决定做不做。
+     * 拆出来的原因：批量回填历史时，每行都滚动+刷标签是纯浪费
+     * （上万行就是上万次 scrollToBottom，主线程直接卡死）。
+     */
+    void fillRow(int row, const CarFrame& f, const QString& time);
+
     Ui::SessionWindow *ui;
     QTcpSocket* m_sock;
     QSqlDatabase m_db;           // 数据库句柄的副本（Qt 里 QSqlDatabase 是值语义，
@@ -62,6 +71,7 @@ private:
     quint64 m_skipped = 0;       // 本次连接跳过（未落库）的重复帧数
     int     m_rowsAtLoad = 0;    // loadHistory 结束时表格已有的行数，
                                  // 用来算"本次连接新存了几条" = 当前行数 - 这个值
+    bool    m_bulkLoading = false;  // true = 正在批量回填，跳过逐行的滚动和标签刷新
 };
 
 #endif // SESSIONWINDOW_H

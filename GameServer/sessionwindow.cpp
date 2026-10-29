@@ -110,10 +110,20 @@ SessionWindow::SessionWindow(QTcpSocket* sock, QWidget *parent)
     // 列宽策略：12 列全部 Stretch 会把窗口宽度平分，778px / 12 ≈ 64px，
     // 时间列 "2026-10-29 22:11:55.123" 根本装不下，显示成 "2026-1..."。
     // 时间又是唯一"无法从别处推断"的列，截断了整张表就失去时序意义。
-    // 所以：先全部 Stretch 让数值列均分，再把第 0 列单独改成按内容自适应。
+    //
+    // ⚠ 这里踩过一个坑，记下来：
+    //   一开始想用 QHeaderView::ResizeToContents 让时间列"按内容自适应"，结果窗口直接卡死。
+    //   原因是 ResizeToContents 在【每次插入行】时都要去测量内容宽度
+    //   （内部调 sizeHintForColumn，会采样多行文字），复杂度是 O(行数)。
+    //   1 万多行的表每追加一行就扫一遍 → O(n²)，主线程彻底堵死，窗口变"未响应"。
+    //
+    //   正确做法：列宽只在初始化时【算一次】，之后用固定像素 + 允许用户自己拖。
+    //   时间字符串是定宽的（"yyyy-MM-dd hh:mm:ss.zzz" 恒定 23 字符），
+    //   所以 178px 一次到位，永远不用重算。
     QHeaderView *hdr = ui->tableWidget->horizontalHeader();
-    hdr->setSectionResizeMode(QHeaderView::Stretch);
-    hdr->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    hdr->setSectionResizeMode(QHeaderView::Stretch);        // 其余 11 列随窗口平分
+    hdr->setSectionResizeMode(0, QHeaderView::Interactive); // 时间列固定宽度，但用户可拖
+    hdr->resizeSection(0, 178);
 
     // 槽名 exportCsv 不带 on_xxx_clicked 前缀，所以 uic 的自动连接抓不到，
     // 必须自己 connect（写成 on_btn_exportCsv_clicked() 才能自动连）。
@@ -128,11 +138,8 @@ SessionWindow::~SessionWindow()
     delete ui;
 }
 
-void SessionWindow::appendRow(const CarFrame& f, const QString& time)
+void SessionWindow::fillRow(int row, const CarFrame& f, const QString& time)
 {
-    int row = ui->tableWidget->rowCount();
-    ui->tableWidget->insertRow(row);
-
     ui->tableWidget->setItem(row, 0, new QTableWidgetItem(time));
     ui->tableWidget->setItem(row, 1, new QTableWidgetItem(QString::number(f.speed,'f',1)));
     ui->tableWidget->setItem(row, 2, new QTableWidgetItem(QString::number(f.acc)));
@@ -145,6 +152,18 @@ void SessionWindow::appendRow(const CarFrame& f, const QString& time)
     ui->tableWidget->setItem(row, 9, new QTableWidgetItem(f.brakeLight?"1":"0"));
     ui->tableWidget->setItem(row,10, new QTableWidgetItem(f.lowBeam?"1":"0"));
     ui->tableWidget->setItem(row,11, new QTableWidgetItem(f.highBeam?"1":"0"));
+}
+
+void SessionWindow::appendRow(const CarFrame& f, const QString& time)
+{
+    const int row = ui->tableWidget->rowCount();
+    ui->tableWidget->insertRow(row);
+    fillRow(row, f, time);
+
+    // 批量回填阶段正在由 loadHistory() 统一处理末尾的滚动和刷新，
+    // 这里要是每行都做，1 万多行就是 1 万多次 scrollToBottom —— 正是卡死的另一大来源。
+    if (m_bulkLoading)
+        return;
 
     ui->tableWidget->scrollToBottom();
     updateCountLabel();
@@ -167,27 +186,52 @@ void SessionWindow::loadHistory(QSqlDatabase& db)
         return;
     }
 
-    // 按笔记案例的写法：first() 取第一行，next() 逐行往下走，没有数据时 first() 返回 false
+    // ---------- 第一步：把整个结果集读进内存 ----------
+    // 为什么不边查边填：填表比查库慢得多，混在一起会让"查一帧填一帧"卡在填上，
+    // 而且填的过程中数据库游标一直开着。先读干净再填，逻辑更清楚，
+    // 也方便在填之前就知道总行数（一次性 setRowCount，而不是每行 insertRow 扩容）。
+    QList<CarFrame> frames;
+    QStringList     times;
     while (query.next()) {
         CarFrame f;
-        QString time = query.value(0).toString();
-        f.speed    = query.value(1).toFloat();
-        f.acc      = query.value(2).toInt();
-        f.brake    = query.value(3).toInt();
-        f.clutch   = query.value(4).toInt();
-        f.gear     = query.value(5).toInt();
-        f.wheel    = query.value(6).toInt();
+        times  << query.value(0).toString();
+        f.speed     = query.value(1).toFloat();
+        f.acc       = query.value(2).toInt();
+        f.brake     = query.value(3).toInt();
+        f.clutch    = query.value(4).toInt();
+        f.gear      = query.value(5).toInt();
+        f.wheel     = query.value(6).toInt();
         f.leftTurn  = query.value(7).toInt()  != 0;
-        f.rightTurn= query.value(8).toInt()  != 0;
-        f.brakeLight=query.value(9).toInt()  != 0;
-        f.lowBeam  = query.value(10).toInt() != 0;
-        f.highBeam = query.value(11).toInt() != 0;
-        appendRow(f, time);
+        f.rightTurn = query.value(8).toInt()  != 0;
+        f.brakeLight= query.value(9).toInt()  != 0;
+        f.lowBeam   = query.value(10).toInt() != 0;
+        f.highBeam  = query.value(11).toInt() != 0;
+        frames << f;
     }
+
+    // ---------- 第二步：批量填表 ----------
+    // 三个关键手段，缺一个都明显慢：
+    //   ① setUpdatesEnabled(false) —— 整批填完只重绘一次，而不是每插一行重绘一次
+    //   ② setRowCount(n) 一次性分配 —— 而不是 insertRow 循环扩容
+    //   ③ m_bulkLoading 标志 —— 让 appendRow 跳过逐行的 scrollToBottom / setText
+    m_bulkLoading = true;
+    ui->tableWidget->setUpdatesEnabled(false);
+
+    ui->tableWidget->setRowCount(frames.size());
+    for (int r = 0; r < frames.size(); ++r)
+        fillRow(r, frames.at(r), times.at(r));
+
+    ui->tableWidget->setUpdatesEnabled(true);
+    m_bulkLoading = false;
+
+    // 填完只滚动一次
+    if (!frames.isEmpty())
+        ui->tableWidget->scrollToBottom();
 
     // 回填结束，记下"起点行数"。
     // 之后新存一条，行数就涨 1，涨出来的这部分才是本次连接的真实产出。
     m_rowsAtLoad = ui->tableWidget->rowCount();
+    updateCountLabel();
 }
 
 void SessionWindow::setSkippedCount(quint64 skipped)
