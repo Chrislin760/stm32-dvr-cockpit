@@ -107,7 +107,13 @@ SessionWindow::SessionWindow(QTcpSocket* sock, QWidget *parent)
             "speed","acc","brake","clutch","gear","wheel",
             "leftT","rightT","brakeL","lowB","highB"
         });
-    ui->tableWidget->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    // 列宽策略：12 列全部 Stretch 会把窗口宽度平分，778px / 12 ≈ 64px，
+    // 时间列 "2026-10-29 22:11:55.123" 根本装不下，显示成 "2026-1..."。
+    // 时间又是唯一"无法从别处推断"的列，截断了整张表就失去时序意义。
+    // 所以：先全部 Stretch 让数值列均分，再把第 0 列单独改成按内容自适应。
+    QHeaderView *hdr = ui->tableWidget->horizontalHeader();
+    hdr->setSectionResizeMode(QHeaderView::Stretch);
+    hdr->setSectionResizeMode(0, QHeaderView::ResizeToContents);
 
     // 槽名 exportCsv 不带 on_xxx_clicked 前缀，所以 uic 的自动连接抓不到，
     // 必须自己 connect（写成 on_btn_exportCsv_clicked() 才能自动连）。
@@ -178,11 +184,42 @@ void SessionWindow::loadHistory(QSqlDatabase& db)
         f.highBeam = query.value(11).toInt() != 0;
         appendRow(f, time);
     }
+
+    // 回填结束，记下"起点行数"。
+    // 之后新存一条，行数就涨 1，涨出来的这部分才是本次连接的真实产出。
+    m_rowsAtLoad = ui->tableWidget->rowCount();
+}
+
+void SessionWindow::setSkippedCount(quint64 skipped)
+{
+    m_skipped = skipped;
+    updateCountLabel();
 }
 
 void SessionWindow::updateCountLabel()
 {
-    ui->countLabel->setText(QString("共 %1 条记录").arg(ui->tableWidget->rowCount()));
+    const int rows = ui->tableWidget->rowCount();
+
+    // 还没开始跳过（回填历史数据阶段、或者状态真的一直在变）→ 只显示总数，
+    // 别把 100% / 0% 这种没意义的东西糊到界面上
+    if (m_skipped == 0) {
+        ui->countLabel->setText(QString("共 %1 条记录").arg(rows));
+        return;
+    }
+
+    // 本次连接新存了几条 = 当前行数 - 回填完成时的行数。
+    // 用 delta 而不是总行数，是因为总行数里混着以前会话留下的历史数据，
+    // 拿它当分母算压缩率会严重偏低。
+    const int storedNow = rows - m_rowsAtLoad;
+    const quint64 total = quint64(storedNow) + m_skipped;
+    const double  saved = total > 0 ? 100.0 * double(m_skipped) / double(total) : 0.0;
+
+    ui->countLabel->setText(
+        QString("共 %1 条 · 本次新存 %2 条，跳过 %3 帧重复（省 %4%）")
+            .arg(rows)
+            .arg(storedNow)
+            .arg(m_skipped)
+            .arg(saved, 0, 'f', 0));
 }
 
 void SessionWindow::exportCsv()

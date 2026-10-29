@@ -24,6 +24,17 @@ public:
     // 从数据库读取历史记录，按时间顺序全部填进表格
     void loadHistory(QSqlDatabase& db);
 
+    /**
+     * 4-C+：告诉窗口"本次连接已经跳过多少帧重复数据"。
+     *
+     * 为什么这个数字要给用户看：
+     *   改成变化触发存储之后，界面上不再每 100ms 冒一行，
+     *   用户第一反应是"程序卡死了"。把跳过的帧数打在标签上，
+     *   数字一直在涨 = 程序活得好好的，只是数据是重复的不用存。
+     *   这既是状态指示，也是这个优化的"可视化证据"。
+     */
+    void setSkippedCount(quint64 skipped);
+
 private slots:
     /**
      * 4-C：把数据库里的【全量记录】导成 CSV。
@@ -47,6 +58,10 @@ private:
     QTcpSocket* m_sock;
     QSqlDatabase m_db;           // 数据库句柄的副本（Qt 里 QSqlDatabase 是值语义，
                                  // 拷贝仍指向同一个连接，不会新开一个）
+
+    quint64 m_skipped = 0;       // 本次连接跳过（未落库）的重复帧数
+    int     m_rowsAtLoad = 0;    // loadHistory 结束时表格已有的行数，
+                                 // 用来算"本次连接新存了几条" = 当前行数 - 这个值
 };
 
 #endif // SESSIONWINDOW_H
