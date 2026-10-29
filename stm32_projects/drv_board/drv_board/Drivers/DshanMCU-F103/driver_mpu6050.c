@@ -322,18 +322,33 @@ void MPU6050_ParseData(int16_t AccX, int16_t AccY, int16_t AccZ, int16_t GyroX, 
  * -----------------------------------------------
  * 2023/09/05	     V1.0	  韦东山	      创建
  ***********************************************************************/
+/* ==================== 调试开关 ====================
+ * 1 = 每秒在串口打一行 [MPU] 三轴原始值 + 两个轴各自算出的倾角
+ * 0 = 关闭（正常运行时用这个，串口只留 B 帧，干净）
+ *
+ * 判读方法（打开时）：
+ *   ① 平放桌面：X≈0  Y≈0  Z≈16300 左右 → I2C 通了
+ *   ② 慢慢往各方向倾斜，看哪一轴变化最大 → 那才是能当方向盘的轴
+ *   ③ X/Y/Z 全是 0 或全是 -1 → I2C 没读到，查 SCL/SDA、3.3V、AD0
+ *   ④ 打 "read FAIL" → 读寄存器返回错误，同上
+ * ================================================= */
+#define MPU6050_DEBUG_DIAG   0
+
 void MPU6050_Task(void *params)
 {	
     int16_t AccX, AccY, AccZ;
 	struct mpu6050_data result;
 	int ret;
 	extern SemaphoreHandle_t g_i2cMutex;
+#if MPU6050_DEBUG_DIAG
 	int dbgCnt = 0;                 /* 诊断输出节拍计数 */
+#endif
 
     
     while (1)
     {    
-		/* 读数据：三轴都读，X 用来算角度，Y/Z 只给诊断输出用 */
+		/* 读数据：三轴都读。Y 用来算角度，X/Z 平时用不到，
+		 * 但读齐三轴才能算模长自检（≈16384 说明量程和 I2C 都对） */
 		xSemaphoreTake(g_i2cMutex, portMAX_DELAY);
 		ret = MPU6050_ReadData(&AccX, &AccY, &AccZ, NULL, NULL, NULL);
 		xSemaphoreGive(g_i2cMutex);
@@ -346,20 +361,7 @@ void MPU6050_Task(void *params)
 			/* 写队列 */
 			xQueueSend(g_xQueueMPU6050, &result, 0);
 
-			/* ==================== 临时诊断输出（调通后删掉）====================
-			 * 每秒打一行原始三轴加速度 + 两个轴各自的倾角。
-			 *
-			 * 判读方法：
-			 *   ① 平放在桌上：X≈0  Y≈0  Z≈16300 左右 → I2C 通了
-			 *   ② 慢慢往各个方向倾斜，看哪一轴数值变化最大
-			 *        → 那一轴才是"能用来当方向盘"的轴
-			 *   ③ X/Y/Z 全是 0 或全是 -1(0xFFFF) → I2C 根本没读到数据，
-			 *      查 SCL/SDA 接线、3.3V 供电、AD0 是否接 GND
-			 *   ④ 直接打 "read FAIL" → 读寄存器返回错误，同上
-			 *
-			 * aX / aY 是用同一套 acos 公式分别按 X 轴和 Y 轴算出来的角度，
-			 * 看哪个跟手转动哪个就对了。
-			 * ================================================================ */
+#if MPU6050_DEBUG_DIAG
 			if (++dbgCnt >= 20)                 /* 20 × 50ms = 1 秒 */
 			{
 				dbgCnt = 0;
@@ -376,7 +378,11 @@ void MPU6050_Task(void *params)
 				       (int)(acos(ry) * 57.29577),
 				       (int)result.angle);
 			}
+#else
+			(void)AccX; (void)AccZ;         /* 关掉调试时这两轴只用于自检，避免 unused 警告 */
+#endif
 		}
+#if MPU6050_DEBUG_DIAG
 		else
 		{
 			if (++dbgCnt >= 20)
@@ -385,6 +391,12 @@ void MPU6050_Task(void *params)
 				printf("[MPU] read FAIL, ret=%d\r\n", ret);
 			}
 		}
+#else
+		else
+		{
+			(void)ret;
+		}
+#endif
 		
 		/* delay */
 		vTaskDelay(50);
