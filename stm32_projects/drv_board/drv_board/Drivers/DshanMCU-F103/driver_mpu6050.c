@@ -42,7 +42,7 @@ static QueueHandle_t g_xQueueMPU6050; /* MPU6050队列 */
 #define	MPU6050_SMPLRT_DIV		0x19  // 陀螺仪采样率，典型值：0x07(125Hz)
 #define	MPU6050_CONFIG			0x1A  // 低通滤波频率，典型值：0x06(5Hz)
 #define	MPU6050_GYRO_CONFIG		0x1B  // 陀螺仪自检及测量范围，典型值：0x18(不自检，2000deg/s)
-#define	MPU6050_ACCEL_CONFIG	0x1C  // 加速计自检、测量范围及高通滤波频率，典型值：0x01(不自检，2G，5Hz)
+#define	MPU6050_ACCEL_CONFIG	0x1C  // 加速计自检、测量范围：bit[4:3]=AFS_SEL，0x00=±2g(16384LSB/g)
 
 #define	MPU6050_ACCEL_XOUT_H	0x3B
 #define	MPU6050_ACCEL_XOUT_L	0x3C
@@ -147,7 +147,22 @@ int MPU6050_Init(void)
 	MPU6050_WriteRegister(MPU6050_SMPLRT_DIV, 0x09);
 	MPU6050_WriteRegister(MPU6050_CONFIG, 0x06);
 	MPU6050_WriteRegister(MPU6050_GYRO_CONFIG, 0x18);
-	MPU6050_WriteRegister(MPU6050_ACCEL_CONFIG, 0x18);
+	/* ★ 加速度量程必须是 ±2g（AFS_SEL = 0），不能是 0x18。
+	 *
+	 * ACCEL_CONFIG 的 bit[4:3] = AFS_SEL：
+	 *   0x00 → 0 → ±2g  → 16384 LSB/g   ← ParseData 里的除数就是这个
+	 *   0x08 → 1 → ±4g  →  8192 LSB/g
+	 *   0x10 → 2 → ±8g  →  4096 LSB/g
+	 *   0x18 → 3 → ±16g →  2048 LSB/g   ← 原厂写的是这个
+	 *
+	 * 原厂写 0x18（±16g），但 MPU6050_ParseData 里除的是 16384（±2g 的系数），
+	 * 两边差 8 倍。实测平放 Z 读回 2034（≈1g × 2048），而代码按 16384 算，
+	 * 于是 ratio 只有 0.124，acos 算出的角度只在 82.8°~97.2° 之间摆——摆幅 ±7.2°，
+	 * 刚好被 ReportTask 的 ±8° 死区整个吃掉，wheel 永远是 0。
+	 * 这就是"陀螺仪怎么动都没反应、但 I2C 明明是通的"的真正原因。
+	 *
+	 * 我们只用重力测静态倾角，±1g 就够，±2g 分辨率最高 → 选 0x00。 */
+	MPU6050_WriteRegister(MPU6050_ACCEL_CONFIG, 0x00);
 
 	g_xQueueMPU6050 = xQueueCreate(MPU6050_QUEUE_LEN, sizeof(struct mpu6050_data));
 	
