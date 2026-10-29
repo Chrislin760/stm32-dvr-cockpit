@@ -3,7 +3,12 @@
 
 #include "themehelper.h"
 
+#include <QCheckBox>
 #include <QIcon>
+#include <QList>
+#include <QPair>
+#include <QPushButton>
+#include <QRadioButton>
 #include <QSignalBlocker>
 
 VehicleStatusDialog::VehicleStatusDialog(QWidget *parent)
@@ -20,26 +25,27 @@ VehicleStatusDialog::VehicleStatusDialog(QWidget *parent)
     setWindowIcon(QIcon(QStringLiteral(":/images/app_icon.jpg")));
 
     // 非模态：show() 显示，父窗口照常能点。
-    // 顺带把「关掉 = 丢状态」的担心挡掉 —— 关掉只是 hide，对象和复选框状态都还在。
     setModal(false);
 
     // 车身灯初始全灭（CarTopWidget 构造函数里已经把图里烘着的灯抠掉了）
-    ui->carTop->setLights(false, false, false, false, false);
+    ui->carTop->setState(CarLights());
     ui->brakeStateLabel->setText(QStringLiteral("刹车灯 · 关"));
+    ui->faultBadge->hide();
 
-    // 复选框一动就把车身刷新一遍：用户不松手也能立刻看到反馈，
-    // 不用等主窗口 100ms 那一帧。
-    auto refresh = [this] {
-        ui->carTop->setLights(ui->leftTurnCheck->isChecked(),
-                              ui->rightTurnCheck->isChecked(),
-                              ui->lowBeamCheck->isChecked(),
-                              ui->highBeamCheck->isChecked(),
-                              m_brake);
-    };
-    connect(ui->leftTurnCheck,  &QCheckBox::toggled, this, refresh);
-    connect(ui->rightTurnCheck, &QCheckBox::toggled, this, refresh);
-    connect(ui->lowBeamCheck,   &QCheckBox::toggled, this, refresh);
-    connect(ui->highBeamCheck,  &QCheckBox::toggled, this, refresh);
+    // 左/右 单选默认选"左"，并且先不激活（只开一侧没勾时它俩不生效）
+    ui->sideLeftRadio->setChecked(true);
+    ui->sideLeftRadio->setEnabled(false);
+    ui->sideRightRadio->setEnabled(false);
+
+    // 所有开关统一接到 onUiToggled：任一变了就把车身重画一遍
+    for (QCheckBox *c : findChildren<QCheckBox *>())
+        connect(c, &QCheckBox::toggled, this, &VehicleStatusDialog::onUiToggled);
+
+    connect(ui->oneSideCheck,  &QCheckBox::toggled,     this, &VehicleStatusDialog::onOneSideChanged);
+    connect(ui->sideLeftRadio, &QRadioButton::toggled,  this, &VehicleStatusDialog::onOneSideChanged);
+
+    connect(ui->btn_fault, &QPushButton::clicked,
+            this, &VehicleStatusDialog::faultRequested);
 }
 
 VehicleStatusDialog::~VehicleStatusDialog()
@@ -47,31 +53,95 @@ VehicleStatusDialog::~VehicleStatusDialog()
     delete ui;
 }
 
-bool VehicleStatusDialog::leftTurn()  const { return ui->leftTurnCheck->isChecked(); }
-bool VehicleStatusDialog::rightTurn() const { return ui->rightTurnCheck->isChecked(); }
-bool VehicleStatusDialog::lowBeam()   const { return ui->lowBeamCheck->isChecked(); }
-bool VehicleStatusDialog::highBeam()  const { return ui->highBeamCheck->isChecked(); }
-
-void VehicleStatusDialog::applyLightState(bool lt, bool rt, bool low, bool high,
-                                          bool brake, bool fromBoard)
+CarLights VehicleStatusDialog::readUi() const
 {
-    m_brake = brake;
+    CarLights s;
+    s.leftTurn  = ui->leftTurnCheck->isChecked();
+    s.rightTurn = ui->rightTurnCheck->isChecked();
+    s.hazard    = ui->hazardCheck->isChecked();
+    s.lowBeam   = ui->lowBeamCheck->isChecked();
+    s.highBeam  = ui->highBeamCheck->isChecked();
+    s.drl       = ui->drlCheck->isChecked();
+    s.frontPos  = ui->frontPosCheck->isChecked();
+    s.rearPos   = ui->rearPosCheck->isChecked();
+    s.fog       = ui->fogCheck->isChecked();
+    s.handbrake = ui->handbrakeCheck->isChecked();
+
+    s.doorFL = ui->doorFLCheck->isChecked();
+    s.doorFR = ui->doorFRCheck->isChecked();
+    s.doorRL = ui->doorRLCheck->isChecked();
+    s.doorRR = ui->doorRRCheck->isChecked();
+
+    s.beltFL = ui->beltFLCheck->isChecked();
+    s.beltFR = ui->beltFRCheck->isChecked();
+    s.beltRL = ui->beltRLCheck->isChecked();
+    s.beltRR = ui->beltRRCheck->isChecked();
+
+    // 刹车灯不在这里：那是踏板踩出来的，由 CarFrame.brake 决定，主窗口填
+    return s;
+}
+
+void VehicleStatusDialog::applyState(const CarLights &s, bool fault, bool fromBoard)
+{
+    m_fromBoard = fromBoard;
 
     if (fromBoard)
     {
         // 板子在线时灯是板子说了算。把复选框刷成板子的值，
-        // 用 QSignalBlocker 挡住 toggled，否则会触发 refresh 覆盖掉下面要画的图。
-        QSignalBlocker b1(ui->leftTurnCheck);
-        QSignalBlocker b2(ui->rightTurnCheck);
-        QSignalBlocker b3(ui->lowBeamCheck);
-        QSignalBlocker b4(ui->highBeamCheck);
-        ui->leftTurnCheck->setChecked(lt);
-        ui->rightTurnCheck->setChecked(rt);
-        ui->lowBeamCheck->setChecked(low);
-        ui->highBeamCheck->setChecked(high);
+        // 用 QSignalBlocker 挡住 toggled，否则会触发 onUiToggled 把刚画好的图盖掉。
+        const QList<QPair<QCheckBox *, bool>> pairs = {
+            {ui->leftTurnCheck,  s.leftTurn }, {ui->rightTurnCheck, s.rightTurn },
+            {ui->hazardCheck,    s.hazard   }, {ui->lowBeamCheck,   s.lowBeam  },
+            {ui->highBeamCheck,  s.highBeam }, {ui->drlCheck,       s.drl      },
+            {ui->frontPosCheck,  s.frontPos }, {ui->rearPosCheck,   s.rearPos  },
+            {ui->fogCheck,       s.fog      }, {ui->handbrakeCheck, s.handbrake},
+            {ui->doorFLCheck,    s.doorFL   }, {ui->doorFRCheck,    s.doorFR   },
+            {ui->doorRLCheck,    s.doorRL   }, {ui->doorRRCheck,    s.doorRR   },
+            {ui->beltFLCheck,    s.beltFL   }, {ui->beltFRCheck,    s.beltFR   },
+            {ui->beltRLCheck,    s.beltRL   }, {ui->beltRRCheck,    s.beltRR   },
+        };
+        for (const auto &pr : pairs)
+        {
+            const QSignalBlocker block(pr.first);
+            pr.first->setChecked(pr.second);
+        }
     }
 
-    ui->carTop->setLights(lt, rt, low, high, brake);
-    ui->brakeStateLabel->setText(brake ? QStringLiteral("刹车灯 · 亮")
-                                       : QStringLiteral("刹车灯 · 关"));
+    ui->carTop->setState(s);
+    ui->brakeStateLabel->setText(s.brake ? QStringLiteral("刹车灯 · 亮")
+                                         : QStringLiteral("刹车灯 · 关"));
+    ui->faultBadge->setVisible(fault);
+}
+
+void VehicleStatusDialog::onUiToggled()
+{
+    // 板子在线时不要抢着画：100ms 后 applyState() 会用板子的值覆盖回来，
+    // 现在画一遍只会闪一下。
+    if (m_fromBoard)
+        return;
+
+    ui->carTop->setState(readUi());
+}
+
+void VehicleStatusDialog::onOneSideChanged()
+{
+    const bool one = ui->oneSideCheck->isChecked();
+
+    // "只开一侧"是给演示用的省事开关：勾上之后，转向灯由左/右单选决定，
+    // 两个转向复选框被接管（禁掉），这样界面上看到的和实际发出去的永远一致。
+    ui->sideLeftRadio->setEnabled(one);
+    ui->sideRightRadio->setEnabled(one);
+    ui->leftTurnCheck->setEnabled(!one);
+    ui->rightTurnCheck->setEnabled(!one);
+
+    if (one)
+    {
+        const bool left = ui->sideLeftRadio->isChecked();
+        const QSignalBlocker b1(ui->leftTurnCheck);
+        const QSignalBlocker b2(ui->rightTurnCheck);
+        ui->leftTurnCheck->setChecked(left);
+        ui->rightTurnCheck->setChecked(!left);
+    }
+
+    onUiToggled();      // 状态可能变了，重画
 }

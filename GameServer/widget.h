@@ -32,6 +32,9 @@ private:
     // 把一帧数据写入数据库，成功返回 true
     bool insertFrame(const CarFrame &f, const QString &time);
 
+    // 老库补列：查现有列名，缺的用 ALTER TABLE 补上
+    void migrateColumns();
+
 private:
     Ui::Widget *ui;
     QTcpServer* server;

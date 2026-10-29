@@ -137,6 +137,14 @@ Widget::Widget(QWidget *parent)
     // 四个灯的复选框真身在这个对象里，主窗口 readState() 每帧都要读它。
     // 如果改成"点按钮才 new"，窗口没打开时 readState() 就没地方取值了。
     m_vehicleDlg = new VehicleStatusDialog(this);
+
+    // 4-A4：故障注入
+    connect(m_vehicleDlg, &VehicleStatusDialog::faultRequested,
+            this, &Widget::onVehicleFaultRequested);
+    m_faultTimer = new QTimer(this);
+    m_faultTimer->setSingleShot(true);
+    m_faultTimer->setInterval(3000);      // 3 秒后自动恢复
+    connect(m_faultTimer, &QTimer::timeout, this, &Widget::clearVehicleFault);
 }
 
 Widget::~Widget()
@@ -169,12 +177,27 @@ void Widget::readState(CarFrame& f)
     f.acc=ui->accSlider->value();
     f.brake=ui->brakeSlider->value();
     f.clutch=ui->clutchSlider->value();
-    f.leftTurn=m_vehicleDlg->leftTurn();
-    f.rightTurn=m_vehicleDlg->rightTurn();
-    f.lowBeam=m_vehicleDlg->lowBeam();
-    f.highBeam=m_vehicleDlg->highBeam();
-    f.brakeLight=(f.brake>0);
     f.wheel=wheel;
+
+    // ---- 车身面板上的开关（灯 / 车门 / 安全带）全部问子窗口要 ----
+    const CarLights L = m_vehicleDlg->readUi();
+    f.leftTurn  = L.leftTurn;
+    f.rightTurn = L.rightTurn;
+    f.hazard    = L.hazard;
+    f.lowBeam   = L.lowBeam;
+    f.highBeam  = L.highBeam;
+    f.drl       = L.drl;
+    f.frontPos  = L.frontPos;
+    f.rearPos   = L.rearPos;
+    f.fogLight  = L.fog;
+    f.handbrake = L.handbrake;
+    f.doorFL = L.doorFL;  f.doorFR = L.doorFR;
+    f.doorRL = L.doorRL;  f.doorRR = L.doorRR;
+    f.beltFL = L.beltFL;  f.beltFR = L.beltFR;
+    f.beltRL = L.beltRL;  f.beltRR = L.beltRR;
+
+    // 刹车灯由踏板决定，面板上没这个开关
+    f.brakeLight=(f.brake>0);
 
     //挡位
     if(ui->gear1->isChecked()) f.gear=1;
@@ -191,6 +214,16 @@ void Widget::readState(CarFrame& f)
         f.acc        = boardState.acc;
         f.leftTurn   = boardState.leftTurn;
         f.rightTurn  = boardState.rightTurn;
+    }
+
+    // ---- 故障注入：3 秒内强制双闪 + 刹车到底 + fault 标志 ----
+    // 注意放在板子覆盖【之后】：故障是"车辆出事了"，优先级高于一切输入。
+    if (m_faultActive)
+    {
+        f.fault      = true;
+        f.hazard     = true;
+        f.brake      = 100;
+        f.brakeLight = true;
     }
 
     speed+=f.acc*0.02f-f.brake*0.03f;
@@ -213,11 +246,26 @@ void Widget::sendFrame()
     ui->speedDial->setSpeed(f.speed);
     ui->gearPlate->setActive(f.gear);
 
-    // 车身灯在独立面板里画。这里喂的是 f（已经被 boardState 覆盖过的"生效值"），
+    // 车身状态在独立面板里画。这里喂的是 f（已经被 boardState 覆盖过的"生效值"），
     // 不是复选框的原值 —— 板子在线时灯是板子说了算的，车身图必须跟板子走。
-    m_vehicleDlg->applyLightState(f.leftTurn, f.rightTurn,
-                                   f.lowBeam, f.highBeam,
-                                   f.brakeLight, boardOnline);
+    CarLights disp;
+    disp.leftTurn  = f.leftTurn;
+    disp.rightTurn = f.rightTurn;
+    disp.hazard    = f.hazard;
+    disp.lowBeam   = f.lowBeam;
+    disp.highBeam  = f.highBeam;
+    disp.drl       = f.drl;
+    disp.frontPos  = f.frontPos;
+    disp.rearPos   = f.rearPos;
+    disp.fog       = f.fogLight;
+    disp.handbrake = f.handbrake;
+    disp.brake     = f.brakeLight;
+    disp.doorFL = f.doorFL;  disp.doorFR = f.doorFR;
+    disp.doorRL = f.doorRL;  disp.doorRR = f.doorRR;
+    disp.beltFL = f.beltFL;  disp.beltFR = f.beltFR;
+    disp.beltRL = f.beltRL;  disp.beltRR = f.beltRR;
+
+    m_vehicleDlg->applyState(disp, f.fault, boardOnline);
 
     // 方向盘三件套一起跟着走。注意这里【不能】用 syncWheelUi()：
     // 板子在线时 f.wheel 来自 boardState，只该"显示"，不该反写回 wheel 变量，
@@ -229,7 +277,14 @@ void Widget::sendFrame()
         ui->wheelDial->setValue(f.wheel);
     }
 
-    ui->timeLabel->setText(QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss"));
+    // 老师那版顶上显示的是一个裸 Unix 时间戳（1793270428），
+    // 可读性太差。这里两个都给：人能读的时间 + 机器用的时间戳。
+    {
+        const QDateTime now = QDateTime::currentDateTime();
+        ui->timeLabel->setText(QString("%1    时间戳 %2")
+                                   .arg(now.toString("yyyy-MM-dd hh:mm:ss"))
+                                   .arg(now.toSecsSinceEpoch()));
+    }
 }
 
 // 把成员变量 wheel 同步到"方向盘 / 旋钮 / 文字"三处。
@@ -417,4 +472,47 @@ void Widget::on_btn_openVehicleStatus_clicked()
     m_vehicleDlg->show();
     m_vehicleDlg->raise();            // 盖在主窗口上面，别一打开就被遮住
     m_vehicleDlg->activateWindow();
+}
+
+// ------------------------------------------------------------------
+//  4-A4：模拟发生故障
+// ------------------------------------------------------------------
+
+void Widget::onVehicleFaultRequested()
+{
+    // 故障不是"立刻死机"，而是一段有始有终的过程，方便演示：
+    //   0~3 秒：双闪 + 刹车踩到底 + 帧里 fault=true → 速度会自己掉下来
+    //   3 秒后：自动恢复，hazard 和 fault 都回 false
+    //
+    // 为什么是 3 秒：短了看不及，长了演示要干等。而且 3 秒正好够速度从
+    // 60 km/h 掉到 0（刹车 100 时每帧 -3，10Hz 就是 -30/s）。
+    m_faultActive = true;
+    m_faultTimer->start();
+
+    // 立刻刷新一次，别等下一个 100ms 才看到车亮起来
+    sendFrame();
+}
+
+void Widget::clearVehicleFault()
+{
+    m_faultActive = false;
+    sendFrame();
+}
+
+// ------------------------------------------------------------------
+//  4-A4：猛打（一下 90°，正常"左打/右打"是 30°）
+// ------------------------------------------------------------------
+//  为什么单独做两个按钮而不是让用户连点三下：
+//    "猛打方向"在真车上是应急操作（躲障碍），是一下子打到底，
+//    连点三下语义就变成了"慢慢打"，演示时不好讲。
+void Widget::on_leftHardBtn_clicked()
+{
+    wheel = qBound(-180, wheel - 90, 180);
+    syncWheelUi();
+}
+
+void Widget::on_rightHardBtn_clicked()
+{
+    wheel = qBound(-180, wheel + 90, 180);
+    syncWheelUi();
 }

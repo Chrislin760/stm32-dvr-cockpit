@@ -1,6 +1,8 @@
 #include "cartopwidget.h"
 
+#include <QLinearGradient>
 #include <QPainter>
+#include <QPainterPath>
 #include <QRadialGradient>
 #include <QtMath>
 
@@ -100,45 +102,38 @@ static void killAllLamps(QImage &img)
  *
  * 为什么必须抠：car_top.jpg 的背景是 #22252A 左右，比暗色面板 #131417 亮一截。
  * 光靠 fadeEdges（径向淡出）只在最外圈把 alpha 打掉，左右两侧中段还留着 80% 不透明，
- * 于是控件边界就露出一块比面板亮的方形……放在主窗口里不明显，放大到独立窗口里一眼就看见。
+ * 于是控件边界就露出一块比面板亮的方形。
  *
  * 做法：
- *   1. 取图最外一圈像素的平均色当"背景色"（避开画面内容，且能吃掉一点 JPEG 偏色）；
- *   2. 逐像素算它和背景色的最大通道差 d；
+ *   1. 取图最外一圈像素的平均色当"背景色"；
+ *   2. 逐像素算它和背景色的最大通道差 d：
  *      d 很小 → 就是背景，alpha 归 0；
  *      d 很大 → 是车身上的东西，alpha 保持 255；
  *      中间 → 线性过渡，避免车身边缘出现一圈硬锯齿。
  *
- * 阈值 14 / 34 是量出来的：背景自身的渐晕（暗角）在 ±10 以内，车漆至少差 150。
- * 车身底下那片阴影会被一起抠掉，但面板本来就是黑的，掉了反而更干净。
+ * 阈值 14 / 34 是量出来的：背景自身的渐晕在 ±10 以内，车漆至少差 150。
  */
 static void keyOutBackground(QImage &img, int lo = 14, int hi = 34)
 {
     if (img.isNull())
         return;
 
-    // ---- 1. 边框一圈求平均色 ----
     long sr = 0, sg = 0, sb = 0, n = 0;
     const int W = img.width(), H = img.height();
     for (int x = 0; x < W; ++x)
-    {
         for (int y : {0, H - 1})
         {
             const QRgb c = img.pixel(x, y);
             sr += qRed(c); sg += qGreen(c); sb += qBlue(c); ++n;
         }
-    }
     for (int y = 0; y < H; ++y)
-    {
         for (int x : {0, W - 1})
         {
             const QRgb c = img.pixel(x, y);
             sr += qRed(c); sg += qGreen(c); sb += qBlue(c); ++n;
         }
-    }
     const int br = int(sr / n), bg = int(sg / n), bb = int(sb / n);
 
-    // ---- 2. 逐像素按"离背景色多远"给 alpha ----
     for (int y = 0; y < H; ++y)
     {
         QRgb *line = reinterpret_cast<QRgb *>(img.scanLine(y));
@@ -185,23 +180,39 @@ CarTopWidget::CarTopWidget(QWidget *parent)
     setStyleSheet(QStringLiteral("background: transparent;"));  // 别被全局 QSS 糊上方底
     setMinimumSize(160, 220);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+
+    // 转向灯 / 双闪的闪烁。320ms 半周期 ≈ 1.56Hz，跟真车转向灯的节奏接近。
+    // 不闪的时候定时器是停的，不白耗 CPU。
+    m_blink.setInterval(320);
+    connect(&m_blink, &QTimer::timeout, this, &CarTopWidget::onBlinkTick);
 }
 
 QSize CarTopWidget::sizeHint() const        { return QSize(280, 320); }
 QSize CarTopWidget::minimumSizeHint() const { return QSize(160, 220); }
 
-void CarTopWidget::setLights(bool leftTurn, bool rightTurn,
-                             bool lowBeam, bool highBeam, bool brake)
+void CarTopWidget::setState(const CarLights &s)
 {
-    if (leftTurn == m_lt && rightTurn == m_rt && lowBeam == m_low
-        && highBeam == m_high && brake == m_brake)
-        return;
+    m_s = s;
 
-    m_lt    = leftTurn;
-    m_rt    = rightTurn;
-    m_low   = lowBeam;
-    m_high  = highBeam;
-    m_brake = brake;
+    if (s.anyBlink())
+    {
+        if (!m_blink.isActive())
+        {
+            m_blinkOn = true;      // 一打开就从"亮"开始，不然用户以为没反应
+            m_blink.start();
+        }
+    }
+    else
+    {
+        m_blink.stop();
+        m_blinkOn = true;          // 恢复常亮，供刹车灯等使用
+    }
+    update();
+}
+
+void CarTopWidget::onBlinkTick()
+{
+    m_blinkOn = !m_blinkOn;
     update();
 }
 
@@ -245,11 +256,163 @@ void CarTopWidget::drawBlob(QPainter &p, const QPointF &c, qreal rx, qreal ry,
 void CarTopWidget::drawLamp(QPainter &p, const QPointF &c,
                             qreal rx, qreal ry, const QColor &col, qreal power) const
 {
-    // 大光晕 → 中层 → 高亮芯。三层叠起来才有"灯泡 + 光晕"的层次，
-    // 单层渐变要么是一块平涂，要么是个硬边圆盘。
+    if (power <= 0.0)
+        return;
+    // 大光晕 → 中层 → 高亮芯。三层叠起来才有"灯泡 + 光晕"的层次。
     drawBlob(p, c, rx * 2.6, ry * 2.6, col, 0.26 * power, true);
     drawBlob(p, c, rx * 1.6, ry * 1.6, col, 0.50 * power, true);
     drawBlob(p, c, rx * 1.0, ry * 1.0, col, 0.95 * power, true);
+}
+
+/**
+ * 一扇车门：绕铰链外摆。
+ *
+ * 俯视图里车门本来就是"一条细长条"，所以画法就是：从铰链点出发，
+ * 沿车身方向画一个细长圆角矩形，然后整体绕铰链旋转。
+ *
+ * 三个容易搞错的地方：
+ *
+ * 1) 铰链在门的【前缘】（靠车头那侧），门身朝车尾长 → dir = -1（往上长）。
+ *    车头朝下，所以 y 越大越靠前；前门的铰链 y 大、后门的铰链 y 小。
+ *    一旦搞反，车门会跑到车尾去，看着像后备箱盖飞了。
+ *
+ * 2) 旋转方向。Qt 的 rotate 顺时针为正、屏幕 y 轴向下：
+ *      本地 (0,1) 旋转 θ 后 = (-sinθ, cosθ)     → θ>0 往左倒
+ *    dir=-1 时先 scale(1,-1) 把 y 翻过来，本地方向就成了 -y，
+ *    (-1) 旋转 θ 后 = (sinθ, -cosθ)            → θ>0 往右倒
+ *    所以左侧要往左倒、右侧往右倒，两组符号刚好相反。
+ *    统一写法：rotate(-side * dir * ANGLE)。
+ *
+ * 3) 门板转开之后原来的位置会空出来。不画"门洞"的话，看起来像门浮在车身上、
+ *    车身还是完整的。门洞就是一块压暗的细长条。
+ */
+void CarTopWidget::drawDoor(QPainter &p, double side, double hingeY, double dir,
+                            double len, bool open) const
+{
+    if (m_pm.isNull())
+        return;
+
+    const QSizeF s = QSizeF(m_pm.size()).scaled(QSizeF(rect().size()),
+                                                Qt::KeepAspectRatio);
+    const QRectF d((width() - s.width()) / 2.0, (height() - s.height()) / 2.0,
+                   s.width(), s.height());
+
+    const qreal hx = d.left() + (side < 0 ? BODY_L : BODY_R) * d.width();
+    const qreal hy = d.top()  + hingeY * d.height();
+    const qreal L  = len * d.height();
+    const qreal T  = DOOR_THICK * d.width();
+
+    // 门板在本地坐标里的矩形：从铰链往"本地 +y"长，厚度朝车身内侧
+    const QRectF local = (side < 0) ? QRectF(0, 0, T, L) : QRectF(-T, 0, T, L);
+
+    // ---- 门洞 ----
+    if (open)
+    {
+        p.save();
+        p.translate(hx, hy);
+        if (dir < 0)
+            p.scale(1, -1);          // 门朝上长，门洞也得跟着翻
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(5, 6, 8, 200));
+        p.drawRoundedRect(local.adjusted(0, 1, 0, -1), T * 0.4, T * 0.4);
+        p.restore();
+    }
+
+    // ---- 门板 ----
+    p.save();
+    p.translate(hx, hy);
+    if (dir < 0)
+        p.scale(1, -1);
+    if (open)
+        p.rotate(side * dir * DOOR_OPEN_DEG);
+
+    // 门板颜色压暗：原来是接近纯白，转到外面之后整块都在深色背景上，
+    // 白得晃眼、像插了根棍子出去。用中灰 + 两侧暗边，才像一块金属门板。
+    QLinearGradient g(local.topLeft(), local.topRight());
+    g.setColorAt(0.00, QColor(0x8E, 0x93, 0x9B));
+    g.setColorAt(0.30, QColor(0xD2, 0xD6, 0xDC));
+    g.setColorAt(0.60, QColor(0xA6, 0xAB, 0xB3));
+    g.setColorAt(1.00, QColor(0x4C, 0x50, 0x57));
+
+    p.setPen(QPen(QColor(16, 18, 22, 230), 1.0));
+    p.setBrush(g);
+    p.drawRoundedRect(local, T * 0.40, T * 0.40);
+
+    // 窗线：门板上半段压一条暗带，看着像玻璃/腰线，不是一块死板
+    QRectF win = local.adjusted(T * 0.18, L * 0.10, -T * 0.18, -L * 0.45);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(22, 24, 28, 130));
+    p.drawRoundedRect(win, T * 0.22, T * 0.22);
+    p.restore();
+
+    // ---- 摆动弧：一条很淡的虚线，说明这扇门是"转出来"的 ----
+    if (open)
+    {
+        const double theta = side * dir * DOOR_OPEN_DEG;
+
+        p.save();
+        p.translate(hx, hy);
+        if (dir < 0)
+            p.scale(1, -1);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor(210, 214, 220, 65), 1.0, Qt::DashLine));
+
+        // 门板自由端在本地坐标里从 (0,L) 扫到"再转 theta 度"的位置。
+        // 手算这个旋转而不是用 drawArc：drawArc 的角度是"0°=3点、逆时针为正"，
+        // 跟 p.rotate 的顺时针约定正好相反，还要叠加 dir 的 y 翻转，
+        // 符号错一次弧就跑到车的另一边去。直接按 p.rotate 的约定采样 24 个点，最稳。
+        QPainterPath path;
+        path.moveTo(QPointF(0, L));
+        for (int i = 1; i <= 24; ++i)
+        {
+            const double a = qDegreesToRadians(theta * i / 24.0);
+            path.lineTo(QPointF(-L * qSin(a), L * qCos(a)));
+        }
+        p.drawPath(path);
+        p.restore();
+    }
+}
+
+/**
+ * 一个座位 + 安全带状态。
+ *
+ * 用"座位方块 + 一个状态点"表示：
+ *   已系 → 绿色实心点
+ *   未系 → 琥珀色空心圈（不是刺眼的红，默认 4 个红点会很吵）
+ */
+void CarTopWidget::drawSeat(QPainter &p, double nx, double ny, bool belted) const
+{
+    if (m_pm.isNull())
+        return;
+
+    const QSizeF s = QSizeF(m_pm.size()).scaled(QSizeF(rect().size()),
+                                                Qt::KeepAspectRatio);
+    const QRectF d((width() - s.width()) / 2.0, (height() - s.height()) / 2.0,
+                   s.width(), s.height());
+
+    const QPointF c(d.left() + nx * d.width(), d.top() + ny * d.height());
+    const qreal w = d.width()  * 0.058;
+    const qreal h = d.height() * 0.046;
+
+    // 座垫
+    p.setPen(QPen(QColor(255, 255, 255, 55), 1.0));
+    p.setBrush(QColor(255, 255, 255, 14));
+    p.drawRoundedRect(QRectF(c.x() - w / 2, c.y() - h / 2, w, h), 2.0, 2.0);
+
+    // 状态点
+    const qreal r = qMin(w, h) * 0.26;
+    if (belted)
+    {
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0x35, 0xC7, 0x5A));
+        p.drawEllipse(c, r, r);
+    }
+    else
+    {
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor(0xFF, 0x9A, 0x1E, 210), qMax(1.0, r * 0.5)));
+        p.drawEllipse(c, r, r);
+    }
 }
 
 void CarTopWidget::paintEvent(QPaintEvent *)
@@ -261,7 +424,6 @@ void CarTopWidget::paintEvent(QPaintEvent *)
     if (m_pm.isNull())
         return;
 
-    // 等比缩放、居中
     const QSizeF s = QSizeF(m_pm.size()).scaled(QSizeF(rect().size()),
                                                 Qt::KeepAspectRatio);
     const QRectF dst((width() - s.width()) / 2.0, (height() - s.height()) / 2.0,
@@ -269,7 +431,6 @@ void CarTopWidget::paintEvent(QPaintEvent *)
 
     p.drawPixmap(dst, m_pm, QRectF(m_pm.rect()));
 
-    // 归一化坐标 → 屏幕坐标；半径也按同一套归一化单位给
     auto P  = [&](double nx, double ny) {
         return QPointF(dst.left() + nx * dst.width(),
                        dst.top()  + ny * dst.height());
@@ -288,36 +449,94 @@ void CarTopWidget::paintEvent(QPaintEvent *)
     const QPointF frontR = P(FRONT_R_X, FRONT_Y);
 
     const QColor amber(0xFF, 0x8C, 0x14);   // 转向灯：琥珀
-    const QColor red  (0xFF, 0x24, 0x14);   // 刹车灯：红
+    const QColor red  (0xFF, 0x24, 0x14);   // 刹车/尾灯：红
     const QColor warm (0xFF, 0xEE, 0xC0);   // 近光：暖白
     const QColor cool (0xC8, 0xE0, 0xFF);   // 远光：冷白
+    const QColor day  (0xE8, 0xF2, 0xFF);   // 日行灯：偏冷白
 
-    // ---- 尾灯：同侧"转向优先于刹车"，不然两种颜色叠成橙色 ----
-    if (m_lt)         drawLamp(p, rearL, RX(TL_RX), RY(TL_RY), amber, 1.00);
-    else if (m_brake) drawLamp(p, rearL, RX(TL_RX), RY(TL_RY), red,   0.92);
+    const bool blinkOn = (!m_s.anyBlink()) || m_blinkOn;
 
-    if (m_rt)         drawLamp(p, rearR, RX(TL_RX), RY(TL_RY), amber, 1.00);
-    else if (m_brake) drawLamp(p, rearR, RX(TL_RX), RY(TL_RY), red,   0.92);
+    // ================= 示廓灯：整条尾/前的一道弱光带 =================
+    // 单独画成"横贯车尾的一条"，跟两个灯泡区分开，不然看不出示廓灯是干嘛的
+    if (m_s.rearPos)
+        drawBlob(p, P(0.500, REAR_Y - 0.004), RX(0.170), RY(0.016), red, 0.34, true);
+    if (m_s.frontPos)
+        drawBlob(p, P(0.500, FRONT_Y + 0.004), RX(0.170), RY(0.015), day, 0.30, true);
 
-    // ---- 前灯：远光更亮、往前铺得更远 ----
-    if (m_high)
+    // ================= 尾灯组 =================
+    // 同侧优先级：转向（闪） > 刹车 > 雾灯
+    // 转向和刹车如果都画，Plus 混合会把红 + 琥珀叠成橙色，看着像坏了。
+    auto drawRear = [&](const QPointF &c, bool isLeftSide) {
+        const bool turn = m_s.hazard || (isLeftSide ? m_s.leftTurn : m_s.rightTurn);
+        if (turn)
+        {
+            if (blinkOn)
+                drawLamp(p, c, RX(TL_RX), RY(TL_RY), amber, 1.00);
+            return;
+        }
+        if (m_s.brake)
+        {
+            drawLamp(p, c, RX(TL_RX), RY(TL_RY), red, 0.92);
+            return;
+        }
+        if (m_s.fog)
+        {
+            // 后雾灯：更亮、光晕摊得更开
+            drawLamp(p, c, RX(TL_RX * 1.35), RY(TL_RY * 1.15), red, 1.00);
+        }
+    };
+    drawRear(rearL, true);
+    drawRear(rearR, false);
+
+    // ================= 前灯组 =================
+    // 远光 > 近光 > 日行灯（真车开近光时日行灯会自己灭，这里直接覆盖）
+    if (m_s.highBeam)
     {
         drawLamp(p, frontL, RX(HL_RX), RY(HL_RY), cool, 1.00);
         drawLamp(p, frontR, RX(HL_RX), RY(HL_RY), cool, 1.00);
-        // 远光打在车头前方地面上的光锥（车头在画面下方，所以往 +y 铺）
         drawBlob(p, P(FRONT_L_X, FRONT_Y + 0.062), RX(HL_RX * 2.2), RY(HL_RY * 3.2),
                  cool, 0.34, true);
         drawBlob(p, P(FRONT_R_X, FRONT_Y + 0.062), RX(HL_RX * 2.2), RY(HL_RY * 3.2),
                  cool, 0.34, true);
     }
-    else if (m_low)
+    else if (m_s.lowBeam)
     {
         drawLamp(p, frontL, RX(HL_RX * 0.95), RY(HL_RY * 0.95), warm, 0.88);
         drawLamp(p, frontR, RX(HL_RX * 0.95), RY(HL_RY * 0.95), warm, 0.88);
-        // 近光落地光斑，比远光短很多
         drawBlob(p, P(FRONT_L_X, FRONT_Y + 0.042), RX(HL_RX * 1.7), RY(HL_RY * 1.9),
                  warm, 0.20, true);
         drawBlob(p, P(FRONT_R_X, FRONT_Y + 0.042), RX(HL_RX * 1.7), RY(HL_RY * 1.9),
                  warm, 0.20, true);
     }
+    else if (m_s.drl)
+    {
+        // 日行灯：只有两个小亮点，不往地面铺光
+        drawLamp(p, P(FRONT_L_X, FRONT_Y - 0.008), RX(HL_RX * 0.8), RY(HL_RY * 0.55),
+                 day, 0.80);
+        drawLamp(p, P(FRONT_R_X, FRONT_Y - 0.008), RX(HL_RX * 0.8), RY(HL_RY * 0.55),
+                 day, 0.80);
+    }
+
+    // ================= 手刹：后轮锁死 =================
+    if (m_s.handbrake)
+    {
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor(0xFF, 0x3A, 0x28, 230), qMax(1.5, dst.width() * 0.006)));
+        p.drawEllipse(P(0.300, 0.318), RX(0.026), RY(0.020));
+        p.drawEllipse(P(0.700, 0.318), RX(0.026), RY(0.020));
+    }
+
+    // ================= 车门 =================
+    // 先画车门，再画安全带 —— 门板转出来会盖住座椅附近，顺序反了会把安全带点挡住
+    // 车头朝下：前门在下（铰链 y 大），后门在上（铰链 y 小），门身都朝车尾长（dir=-1）
+    drawDoor(p, -1, DOOR_F_HINGE_Y, -1, DOOR_F_LEN, m_s.doorFL);
+    drawDoor(p, +1, DOOR_F_HINGE_Y, -1, DOOR_F_LEN, m_s.doorFR);
+    drawDoor(p, -1, DOOR_R_HINGE_Y, -1, DOOR_R_LEN, m_s.doorRL);
+    drawDoor(p, +1, DOOR_R_HINGE_Y, -1, DOOR_R_LEN, m_s.doorRR);
+
+    // ================= 安全带（车头朝下：前排靠近车头 = y 大）=================
+    drawSeat(p, 0.408, 0.610, m_s.beltFL);
+    drawSeat(p, 0.592, 0.610, m_s.beltFR);
+    drawSeat(p, 0.404, 0.372, m_s.beltRL);
+    drawSeat(p, 0.596, 0.372, m_s.beltRR);
 }

@@ -6,14 +6,14 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>672</width>
-    <height>512</height>
+    <width>892</width>
+    <height>588</height>
    </rect>
   </property>
   <property name="minimumSize">
    <size>
-    <width>620</width>
-    <height>470</height>
+    <width>840</width>
+    <height>566</height>
    </size>
   </property>
   <property name="windowTitle">
@@ -24,16 +24,16 @@
     <number>8</number>
    </property>
    <property name="leftMargin">
-    <number>16</number>
+    <number>14</number>
    </property>
    <property name="topMargin">
-    <number>12</number>
+    <number>10</number>
    </property>
    <property name="rightMargin">
-    <number>16</number>
+    <number>14</number>
    </property>
    <property name="bottomMargin">
-    <number>12</number>
+    <number>10</number>
    </property>
    <item>
     <layout class="QHBoxLayout" name="titleRow">
@@ -68,6 +68,16 @@
       </spacer>
      </item>
      <item>
+      <widget class="QLabel" name="faultBadge">
+       <property name="text">
+        <string>⚠ 车辆故障</string>
+       </property>
+       <property name="alignment">
+        <set>Qt::AlignCenter</set>
+       </property>
+      </widget>
+     </item>
+     <item>
       <widget class="QLabel" name="brakeStateLabel">
        <property name="text">
         <string>刹车灯 · 关</string>
@@ -89,7 +99,7 @@
    <item>
     <layout class="QHBoxLayout" name="bodyLayout">
      <property name="spacing">
-      <number>14</number>
+      <number>12</number>
      </property>
      <item>
       <layout class="QVBoxLayout" name="leftCol">
@@ -97,20 +107,141 @@
         <number>10</number>
        </property>
        <item>
-        <widget class="QCheckBox" name="leftTurnCheck">
-         <property name="minimumSize">
-          <size>
-           <width>124</width>
-           <height>36</height>
-          </size>
+        <widget class="QGroupBox" name="groupDoor">
+         <property name="title">
+          <string>车门</string>
          </property>
-         <property name="text">
-          <string>◀ 左转向</string>
-         </property>
+         <layout class="QGridLayout" name="doorGrid">
+          <property name="horizontalSpacing">
+           <number>6</number>
+          </property>
+          <property name="verticalSpacing">
+           <number>6</number>
+          </property>
+          <item row="0" column="0">
+           <widget class="QCheckBox" name="doorFLCheck">
+            <property name="minimumSize">
+             <size>
+              <width>104</width>
+              <height>34</height>
+             </size>
+            </property>
+            <property name="text">
+             <string>左前门</string>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QCheckBox" name="doorFRCheck">
+            <property name="minimumSize">
+             <size>
+              <width>104</width>
+              <height>34</height>
+             </size>
+            </property>
+            <property name="text">
+             <string>右前门</string>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="0">
+           <widget class="QCheckBox" name="doorRLCheck">
+            <property name="minimumSize">
+             <size>
+              <width>104</width>
+              <height>34</height>
+             </size>
+            </property>
+            <property name="text">
+             <string>左后门</string>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="1">
+           <widget class="QCheckBox" name="doorRRCheck">
+            <property name="minimumSize">
+             <size>
+              <width>104</width>
+              <height>34</height>
+             </size>
+            </property>
+            <property name="text">
+             <string>右后门</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
         </widget>
        </item>
        <item>
-        <spacer name="leftSpacer">
+        <widget class="QGroupBox" name="groupBelt">
+         <property name="title">
+          <string>安全带</string>
+         </property>
+         <layout class="QGridLayout" name="beltGrid">
+          <property name="horizontalSpacing">
+           <number>6</number>
+          </property>
+          <property name="verticalSpacing">
+           <number>6</number>
+          </property>
+          <item row="0" column="0">
+           <widget class="QCheckBox" name="beltFLCheck">
+            <property name="minimumSize">
+             <size>
+              <width>104</width>
+              <height>34</height>
+             </size>
+            </property>
+            <property name="text">
+             <string>左前</string>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QCheckBox" name="beltFRCheck">
+            <property name="minimumSize">
+             <size>
+              <width>104</width>
+              <height>34</height>
+             </size>
+            </property>
+            <property name="text">
+             <string>右前</string>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="0">
+           <widget class="QCheckBox" name="beltRLCheck">
+            <property name="minimumSize">
+             <size>
+              <width>104</width>
+              <height>34</height>
+             </size>
+            </property>
+            <property name="text">
+             <string>左后</string>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="1">
+           <widget class="QCheckBox" name="beltRRCheck">
+            <property name="minimumSize">
+             <size>
+              <width>104</width>
+              <height>34</height>
+             </size>
+            </property>
+            <property name="text">
+             <string>右后</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <spacer name="leftColSpacer">
          <property name="orientation">
           <enum>Qt::Vertical</enum>
          </property>
@@ -120,47 +251,41 @@
          <property name="sizeHint" stdset="0">
           <size>
            <width>20</width>
-           <height>200</height>
+           <height>20</height>
           </size>
          </property>
         </spacer>
        </item>
+      </layout>
+     </item>
+     <item>
+      <layout class="QVBoxLayout" name="midCol">
+       <property name="spacing">
+        <number>6</number>
+       </property>
        <item>
-        <widget class="QCheckBox" name="lowBeamCheck">
+        <widget class="CarTopWidget" name="carTop" native="true">
          <property name="minimumSize">
           <size>
-           <width>124</width>
-           <height>36</height>
+           <width>290</width>
+           <height>380</height>
           </size>
          </property>
-         <property name="text">
-          <string>≋ 近光灯</string>
+         <property name="maximumSize">
+          <size>
+           <width>330</width>
+           <height>430</height>
+          </size>
+         </property>
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+           <horstretch>1</horstretch>
+           <verstretch>1</verstretch>
+          </sizepolicy>
          </property>
         </widget>
        </item>
       </layout>
-     </item>
-     <item>
-      <widget class="CarTopWidget" name="carTop" native="true">
-       <property name="minimumSize">
-        <size>
-         <width>290</width>
-         <height>400</height>
-        </size>
-       </property>
-       <property name="maximumSize">
-        <size>
-         <width>330</width>
-         <height>450</height>
-        </size>
-       </property>
-       <property name="sizePolicy">
-        <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
-         <horstretch>1</horstretch>
-         <verstretch>1</verstretch>
-        </sizepolicy>
-       </property>
-      </widget>
      </item>
      <item>
       <layout class="QVBoxLayout" name="rightCol">
@@ -168,20 +293,174 @@
         <number>10</number>
        </property>
        <item>
-        <widget class="QCheckBox" name="rightTurnCheck">
+        <widget class="QGroupBox" name="groupLight">
+         <property name="title">
+          <string>灯光与手刹</string>
+         </property>
          <property name="minimumSize">
           <size>
-           <width>124</width>
-           <height>36</height>
+           <width>252</width>
+           <height>0</height>
           </size>
          </property>
-         <property name="text">
-          <string>右转向 ▶</string>
-         </property>
+         <layout class="QGridLayout" name="lightGrid">
+          <property name="horizontalSpacing">
+           <number>6</number>
+          </property>
+          <property name="verticalSpacing">
+           <number>6</number>
+          </property>
+          <item row="0" column="0">
+           <widget class="QCheckBox" name="leftTurnCheck">
+            <property name="minimumSize">
+             <size>
+              <width>116</width>
+              <height>34</height>
+             </size>
+            </property>
+            <property name="text">
+             <string>◀ 左转向灯</string>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QCheckBox" name="rightTurnCheck">
+            <property name="minimumSize">
+             <size>
+              <width>116</width>
+              <height>34</height>
+             </size>
+            </property>
+            <property name="text">
+             <string>右转向灯 ▶</string>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="0">
+           <widget class="QCheckBox" name="hazardCheck">
+            <property name="minimumSize">
+             <size>
+              <width>116</width>
+              <height>34</height>
+             </size>
+            </property>
+            <property name="text">
+             <string>双闪</string>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="1">
+           <widget class="QCheckBox" name="handbrakeCheck">
+            <property name="minimumSize">
+             <size>
+              <width>116</width>
+              <height>34</height>
+             </size>
+            </property>
+            <property name="text">
+             <string>手刹</string>
+            </property>
+           </widget>
+          </item>
+          <item row="2" column="0">
+           <widget class="QCheckBox" name="lowBeamCheck">
+            <property name="minimumSize">
+             <size>
+              <width>116</width>
+              <height>34</height>
+             </size>
+            </property>
+            <property name="text">
+             <string>近光灯</string>
+            </property>
+           </widget>
+          </item>
+          <item row="2" column="1">
+           <widget class="QCheckBox" name="highBeamCheck">
+            <property name="minimumSize">
+             <size>
+              <width>116</width>
+              <height>34</height>
+             </size>
+            </property>
+            <property name="text">
+             <string>远光灯</string>
+            </property>
+           </widget>
+          </item>
+          <item row="3" column="0">
+           <widget class="QCheckBox" name="drlCheck">
+            <property name="minimumSize">
+             <size>
+              <width>116</width>
+              <height>34</height>
+             </size>
+            </property>
+            <property name="text">
+             <string>日间行车灯</string>
+            </property>
+           </widget>
+          </item>
+          <item row="3" column="1">
+           <widget class="QCheckBox" name="fogCheck">
+            <property name="minimumSize">
+             <size>
+              <width>116</width>
+              <height>34</height>
+             </size>
+            </property>
+            <property name="text">
+             <string>雾灯</string>
+            </property>
+           </widget>
+          </item>
+          <item row="4" column="0">
+           <widget class="QCheckBox" name="frontPosCheck">
+            <property name="minimumSize">
+             <size>
+              <width>116</width>
+              <height>34</height>
+             </size>
+            </property>
+            <property name="text">
+             <string>前示廓灯</string>
+            </property>
+           </widget>
+          </item>
+          <item row="4" column="1">
+           <widget class="QCheckBox" name="rearPosCheck">
+            <property name="minimumSize">
+             <size>
+              <width>116</width>
+              <height>34</height>
+             </size>
+            </property>
+            <property name="text">
+             <string>后示廓灯</string>
+            </property>
+           </widget>
+          </item>
+          <item row="5" column="0">
+           <spacer name="lightSpacer">
+            <property name="orientation">
+             <enum>Qt::Vertical</enum>
+            </property>
+            <property name="sizeType">
+             <enum>QSizePolicy::Expanding</enum>
+            </property>
+            <property name="sizeHint" stdset="0">
+             <size>
+              <width>20</width>
+              <height>20</height>
+             </size>
+            </property>
+           </spacer>
+          </item>
+         </layout>
         </widget>
        </item>
        <item>
-        <spacer name="rightSpacer">
+        <spacer name="rightColSpacer">
          <property name="orientation">
           <enum>Qt::Vertical</enum>
          </property>
@@ -191,23 +470,60 @@
          <property name="sizeHint" stdset="0">
           <size>
            <width>20</width>
-           <height>200</height>
+           <height>20</height>
           </size>
          </property>
         </spacer>
        </item>
        <item>
-        <widget class="QCheckBox" name="highBeamCheck">
-         <property name="minimumSize">
-          <size>
-           <width>124</width>
-           <height>36</height>
-          </size>
+        <layout class="QHBoxLayout" name="oneSideRow">
+         <property name="spacing">
+          <number>8</number>
          </property>
-         <property name="text">
-          <string>☀ 远光灯</string>
-         </property>
-        </widget>
+         <item>
+          <widget class="QCheckBox" name="oneSideCheck">
+           <property name="minimumSize">
+            <size>
+             <width>112</width>
+             <height>32</height>
+            </size>
+           </property>
+           <property name="text">
+            <string>只开一侧</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QRadioButton" name="sideLeftRadio">
+           <property name="text">
+            <string>左</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QRadioButton" name="sideRightRadio">
+           <property name="text">
+            <string>右</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <spacer name="oneSideSpacer">
+           <property name="orientation">
+            <enum>Qt::Horizontal</enum>
+           </property>
+           <property name="sizeType">
+            <enum>QSizePolicy::Expanding</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>20</width>
+             <height>10</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
+        </layout>
        </item>
       </layout>
      </item>
@@ -221,17 +537,50 @@
     </widget>
    </item>
    <item>
-    <widget class="QLabel" name="hintLabel">
-     <property name="text">
-      <string>车头朝下：上方是尾灯（转向 / 刹车），下方是大灯（近光 / 远光）。勾选即生效，主窗口可同时操作。</string>
+    <layout class="QHBoxLayout" name="footRow">
+     <property name="spacing">
+      <number>10</number>
      </property>
-     <property name="alignment">
-      <set>Qt::AlignCenter</set>
-     </property>
-     <property name="wordWrap">
-      <bool>true</bool>
-     </property>
-    </widget>
+     <item>
+      <widget class="QLabel" name="hintLabel">
+       <property name="text">
+        <string>车头朝下：上方是尾灯，下方是大灯。勾选立即生效，主窗口可同时操作。</string>
+       </property>
+       <property name="wordWrap">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="footSpacer">
+       <property name="orientation">
+        <enum>Qt::Horizontal</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>40</width>
+         <height>10</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="btn_fault">
+       <property name="minimumSize">
+        <size>
+         <width>140</width>
+         <height>44</height>
+        </size>
+       </property>
+       <property name="cursor">
+        <cursorShape>PointingHandCursor</cursorShape>
+       </property>
+       <property name="text">
+        <string>⚠ 模拟发生故障</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
    </item>
   </layout>
  </widget>

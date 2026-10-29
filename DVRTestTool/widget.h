@@ -30,6 +30,10 @@ private slots:
 
     void on_rightBtn_clicked();
 
+    // 4-A4：猛打 —— 一下打 90°（普通"左打/右打"是 30°）
+    void on_leftHardBtn_clicked();
+    void on_rightHardBtn_clicked();
+
     void on_resetBtn_clicked();
     void sendFrame();
     void onBoardStateReady(const BoardState &state); // 收到一帧板子数据
@@ -46,6 +50,10 @@ private slots:
 
     // ---- 车身状态面板（4-B：拆成独立非模态子窗口）----
     void on_btn_openVehicleStatus_clicked();
+
+    // ---- 4-A4：模拟发生故障 ----
+    void onVehicleFaultRequested();   // 子窗口点了"模拟发生故障"
+    void clearVehicleFault();         // 3 秒后自动恢复
 
 private:
     Ui::Widget *ui;
@@ -68,8 +76,14 @@ private:
     void syncWheelUi();               // 把 wheel 变量同步到 方向盘/旋钮/文字 三处
 
     // 车身状态面板。构造时就把对象建好但【不 show】：
-    // 四个灯的复选框状态存在这个对象里，主窗口 readState() 随时能读，
+    // 车门/安全带/灯的复选框状态存在这个对象里，主窗口 readState() 随时能读，
     // 不需要在主窗口再养一份 bool 去跟它同步，也不怕窗口没打开时读到空指针。
     VehicleStatusDialog *m_vehicleDlg = nullptr;
+
+    // 4-A4：故障注入。点击后 3 秒内强制：
+    //   双闪 + 刹车灯 + 刹车到底（速度会掉得很快）+ 帧里 fault = true
+    // 3 秒后自动恢复，模拟"突然出故障、驾驶员紧急处置完"的完整过程。
+    bool    m_faultActive = false;
+    QTimer *m_faultTimer  = nullptr;
 };
 #endif // WIDGET_H
