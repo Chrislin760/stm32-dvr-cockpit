@@ -1,8 +1,10 @@
 #include "steerwheelwidget.h"
 
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QRadialGradient>
+#include <QWheelEvent>
 #include <QtMath>
 
 SteerWheelWidget::SteerWheelWidget(QWidget *parent)
@@ -16,10 +18,17 @@ SteerWheelWidget::SteerWheelWidget(QWidget *parent)
 
     setMinimumSize(240, 240);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    setCursor(Qt::OpenHandCursor);          // 提示"这玩意儿能拖"
+    setToolTip(QStringLiteral("按住方向盘拖动即可转向；滚轮微调；双击回正"));
 }
 
-QSize SteerWheelWidget::sizeHint() const      { return QSize(420, 420); }
+QSize SteerWheelWidget::sizeHint() const        { return QSize(420, 420); }
 QSize SteerWheelWidget::minimumSizeHint() const { return QSize(240, 240); }
+
+qreal SteerWheelWidget::wheelRadius() const
+{
+    return qMin(width(), height()) / 2.0 - 14.0;
+}
 
 void SteerWheelWidget::setAngle(int deg)
 {
@@ -28,6 +37,23 @@ void SteerWheelWidget::setAngle(int deg)
         return;
     m_deg = deg;
     update();
+}
+
+void SteerWheelWidget::applyDeg(int deg)
+{
+    deg = qBound(-180, deg, 180);
+    if (deg == m_deg)
+        return;
+    m_deg = deg;
+    update();
+    emit angleChanged(m_deg);
+}
+
+// 鼠标相对圆心的极角，-180 ~ +180（0 = 3 点方向，顺时针为正，跟 QPainter::rotate 一致）
+double SteerWheelWidget::pointerAngle(const QPointF &p) const
+{
+    const QPointF c = QRectF(rect()).center();
+    return qRadiansToDegrees(std::atan2(p.y() - c.y(), p.x() - c.x()));
 }
 
 void SteerWheelWidget::paintEvent(QPaintEvent *)
@@ -40,7 +66,7 @@ void SteerWheelWidget::paintEvent(QPaintEvent *)
     const QPointF c  = box.center();
 
     // 留 14px 给外圈金属环 + 12 点指针
-    const qreal r = qMin(box.width(), box.height()) / 2.0 - 14.0;
+    const qreal r = wheelRadius();
     if (r < 20.0)
         return;
 
@@ -84,6 +110,101 @@ void SteerWheelWidget::paintEvent(QPaintEvent *)
     p.setPen(Qt::NoPen);
     p.setBrush(QColor(0xE5, 0x35, 0x2B));
     p.drawPolygon(mark);
+
+    // ---------- 4. 拖动时高亮一圈，给点反馈 ----------
+    if (m_dragging)
+    {
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor(0xE5, 0x35, 0x2B, 150), 2));
+        p.drawEllipse(c, r + 6.0, r + 6.0);
+    }
+}
+
+// ------------------------------------------------------------------
+//  拖动：按住方向盘 → 按鼠标极角增量改角度
+// ------------------------------------------------------------------
+
+void SteerWheelWidget::mousePressEvent(QMouseEvent *e)
+{
+    if (e->button() != Qt::LeftButton)
+    {
+        QWidget::mousePressEvent(e);
+        return;
+    }
+
+    // 只有点在大圆内才算拖方向盘，点四角不抢事件
+    const QPointF c   = QRectF(rect()).center();
+    const QPointF d   = e->position() - c;
+    if (std::hypot(d.x(), d.y()) > qMin(width(), height()) / 2.0)
+    {
+        e->ignore();
+        return;
+    }
+
+    m_dragging  = true;
+    m_lastAngle = pointerAngle(e->position());
+    m_accum     = 0.0;
+    m_pressDeg  = m_deg;
+    setCursor(Qt::ClosedHandCursor);
+    update();
+    e->accept();
+}
+
+void SteerWheelWidget::mouseMoveEvent(QMouseEvent *e)
+{
+    if (!m_dragging)
+    {
+        QWidget::mouseMoveEvent(e);
+        return;
+    }
+
+    const double cur = pointerAngle(e->position());
+    double delta = cur - m_lastAngle;
+
+    // 跨过 ±180° 边界时把增量掰回来，否则会突然跳一整圈
+    if (delta >  180.0) delta -= 360.0;
+    if (delta < -180.0) delta += 360.0;
+
+    m_lastAngle = cur;
+    m_accum    += delta;
+
+    // 视觉跟手：鼠标转过 m_accum 度，内部角只变 m_accum / VISUAL_RATIO
+    applyDeg(qRound(m_pressDeg + m_accum / VISUAL_RATIO));
+    e->accept();
+}
+
+void SteerWheelWidget::mouseReleaseEvent(QMouseEvent *e)
+{
+    if (e->button() == Qt::LeftButton && m_dragging)
+    {
+        m_dragging = false;
+        setCursor(Qt::OpenHandCursor);
+        update();
+        emit dragFinished(m_deg);
+        e->accept();
+        return;
+    }
+    QWidget::mouseReleaseEvent(e);
+}
+
+void SteerWheelWidget::mouseDoubleClickEvent(QMouseEvent *e)
+{
+    // 双击 = 回正，比去点按钮快
+    if (e->button() == Qt::LeftButton && m_dragging)
+    {
+        applyDeg(0);
+        emit dragFinished(m_deg);
+        e->accept();
+        return;
+    }
+    QWidget::mouseDoubleClickEvent(e);
+}
+
+void SteerWheelWidget::wheelEvent(QWheelEvent *e)
+{
+    const int step = e->angleDelta().y() > 0 ? 5 : -5;
+    applyDeg(m_deg + step);
+    e->accept();
 }
 
 void SteerWheelWidget::drawFallback(QPainter &p, qreal r)

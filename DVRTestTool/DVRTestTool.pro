@@ -15,7 +15,8 @@ SOURCES += \
     widget.cpp \
     $$COCKPIT/steerwheelwidget.cpp \
     $$COCKPIT/speeddialwidget.cpp \
-    $$COCKPIT/gearplatewidget.cpp
+    $$COCKPIT/gearplatewidget.cpp \
+    $$COCKPIT/cockpitdial.cpp
 
 HEADERS += \
     boardlink.h \
@@ -23,7 +24,8 @@ HEADERS += \
     ../common/protocol.h \
     $$COCKPIT/steerwheelwidget.h \
     $$COCKPIT/speeddialwidget.h \
-    $$COCKPIT/gearplatewidget.h
+    $$COCKPIT/gearplatewidget.h \
+    $$COCKPIT/cockpitdial.h
 
 FORMS += \
     widget.ui

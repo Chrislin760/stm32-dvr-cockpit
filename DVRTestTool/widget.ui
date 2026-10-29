@@ -561,14 +561,81 @@
           </widget>
          </item>
          <item>
-          <widget class="QLabel" name="wheelAngleLabel">
-           <property name="text">
-            <string>方向盘转角: 0°</string>
+          <layout class="QHBoxLayout" name="wheelInfoRow">
+           <property name="spacing">
+            <number>12</number>
            </property>
-           <property name="alignment">
-            <set>Qt::AlignCenter</set>
-           </property>
-          </widget>
+           <item>
+            <spacer name="wheelInfoSpacerL">
+             <property name="orientation">
+              <enum>Qt::Horizontal</enum>
+             </property>
+             <property name="sizeHint" stdset="0">
+              <size>
+               <width>40</width>
+               <height>10</height>
+              </size>
+             </property>
+            </spacer>
+           </item>
+           <item>
+            <widget class="QLabel" name="wheelAngleLabel">
+             <property name="text">
+              <string>方向盘转角: 0°</string>
+             </property>
+             <property name="alignment">
+              <set>Qt::AlignCenter</set>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="CockpitDial" name="wheelDial">
+             <property name="minimumSize">
+              <size>
+               <width>64</width>
+               <height>64</height>
+              </size>
+             </property>
+             <property name="maximumSize">
+              <size>
+               <width>64</width>
+               <height>64</height>
+              </size>
+             </property>
+             <property name="minimum">
+              <number>-180</number>
+             </property>
+             <property name="maximum">
+              <number>180</number>
+             </property>
+             <property name="singleStep">
+              <number>1</number>
+             </property>
+             <property name="pageStep">
+              <number>15</number>
+             </property>
+             <property name="notchesVisible">
+              <bool>true</bool>
+             </property>
+             <property name="wrapping">
+              <bool>false</bool>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <spacer name="wheelInfoSpacerR">
+             <property name="orientation">
+              <enum>Qt::Horizontal</enum>
+             </property>
+             <property name="sizeHint" stdset="0">
+              <size>
+               <width>40</width>
+               <height>10</height>
+              </size>
+             </property>
+            </spacer>
+           </item>
+          </layout>
          </item>
          <item>
           <layout class="QHBoxLayout" name="steerBtnRow">
@@ -893,6 +960,12 @@
   </widget>
  </widget>
  <customwidgets>
+  <customwidget>
+   <class>CockpitDial</class>
+   <extends>QDial</extends>
+   <header>cockpitdial.h</header>
+   <container>0</container>
+  </customwidget>
   <customwidget>
    <class>SteerWheelWidget</class>
    <extends>QWidget</extends>

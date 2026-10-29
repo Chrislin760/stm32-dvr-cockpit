@@ -38,6 +38,10 @@ private slots:
 
     void onScanTimeout();             // 1s 扫一次串口列表 + 尝试自动重连
 
+    // ---- 方向盘交互（第7课 Dial 驱动旋转那条链路）----
+    void onWheelDragged(int deg);     // 鼠标直接拖方向盘
+    void onWheelDialMoved(int v);     // 拖右下角的小旋钮
+
 private:
     Ui::Widget *ui;
     QTcpSocket* socket;
@@ -56,5 +60,6 @@ private:
     bool     m_autoReconnect = false; // 用户意愿：true=允许自动重连，false=用户主动断开了
 
     void refreshPortCombo();          // 重新枚举串口填进下拉框
+    void syncWheelUi();               // 把 wheel 变量同步到 方向盘/旋钮/文字 三处
 };
 #endif // WIDGET_H

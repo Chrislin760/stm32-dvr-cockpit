@@ -41,3 +41,6 @@ JLinkLog.txt
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Qt Creator 自动保存
+*.autosave

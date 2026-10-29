@@ -6,6 +6,7 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QRadialGradient>
+#include <QSignalBlocker>
 #include <QPixmap>
 
 /* ---------------------------------------------------------------
@@ -113,6 +114,26 @@ Widget::Widget(QWidget *parent)
     ui->gearPlate->bindRadio(ui->gearR, 6);
     ui->gearPlate->setActive(0);
 
+    /* ---------- 方向盘：可拖 + 旋钮驱动 ----------
+     * 第 7 课那个"旋转的死亡圣器"demo 的链路是
+     *      QDial::valueChanged(int) → item->setRotation(value)
+     * 这里原样搬过来，只是 setRotation 换成 setAngle：
+     *      QDial::valueChanged(int) → steerWheel->setAngle(deg)
+     * 同时方向盘自己也认鼠标拖动（它内部就干着 Dial 的活），两边同步。
+     *
+     * 注：旋钮用的是 CockpitDial（QDial 子类，见 common/cockpit/cockpitdial.h）。
+     * 没用原生 QDial 的外观，因为它在 Qt6 Fusion 下是个浅蓝灰圆盘、
+     * 而且不吃 QPalette，压在暗色面板上非常突兀。
+     */
+    ui->wheelDial->setRange(-180, 180);
+    ui->wheelDial->setValue(0);
+    ui->wheelDial->setToolTip(QStringLiteral("转角旋钮：拖动精调，滚轮微调"));
+
+    connect(ui->steerWheel, &SteerWheelWidget::angleChanged,
+            this, &Widget::onWheelDragged);
+    connect(ui->wheelDial,  &QDial::valueChanged,
+            this, &Widget::onWheelDialMoved);
+
     /* ---------- 串口 ---------- */
 
     board = new BoardLink(this);
@@ -207,11 +228,44 @@ void Widget::sendFrame()
     /* ---------- 4-A 皮肤：把这一帧的数据喂给三个可视化控件 ---------- */
     ui->speedLabel->setText(QString("%1 km/h").arg(f.speed, 0, 'f', 1));
     ui->speedDial->setSpeed(f.speed);
-    ui->steerWheel->setAngle(f.wheel);
-    ui->wheelAngleLabel->setText(QString("方向盘转角: %1°").arg(f.wheel));
     ui->gearPlate->setActive(f.gear);
 
+    // 方向盘三件套一起跟着走。注意这里【不能】用 syncWheelUi()：
+    // 板子在线时 f.wheel 来自 boardState，只该"显示"，不该反写回 wheel 变量，
+    // 否则用户拖方向盘的结果会被板子数据顶掉、而 wheel 又反过来污染 Dial。
+    ui->steerWheel->setAngle(f.wheel);
+    ui->wheelAngleLabel->setText(QString("方向盘转角: %1°").arg(f.wheel));
+    {
+        QSignalBlocker block(ui->wheelDial);   // 只显示，不触发 valueChanged
+        ui->wheelDial->setValue(f.wheel);
+    }
+
     ui->timeLabel->setText(QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss"));
+}
+
+// 把成员变量 wheel 同步到"方向盘 / 旋钮 / 文字"三处。
+// 三处都是纯显示，所以统一在这里刷，避免各调各的刷漏一个。
+void Widget::syncWheelUi()
+{
+    ui->steerWheel->setAngle(wheel);
+    ui->wheelAngleLabel->setText(QString("方向盘转角: %1°").arg(wheel));
+
+    QSignalBlocker block(ui->wheelDial);       // 防止 setValue 再回踢一次
+    ui->wheelDial->setValue(wheel);
+}
+
+// 鼠标直接拖方向盘
+void Widget::onWheelDragged(int deg)
+{
+    wheel = qBound(-180, deg, 180);
+    syncWheelUi();
+}
+
+// 拖右下角的小旋钮 —— 第 7 课 Dial 那条链路
+void Widget::onWheelDialMoved(int v)
+{
+    wheel = qBound(-180, v, 180);
+    syncWheelUi();
 }
 void Widget::on_leftBtn_clicked()
 {
@@ -220,6 +274,7 @@ void Widget::on_leftBtn_clicked()
     {
         wheel=-180;
     }
+    syncWheelUi();          // 立刻转，不等 100ms 定时器
 }
 
 
@@ -230,12 +285,14 @@ void Widget::on_rightBtn_clicked()
     {
         wheel=180;
     }
+    syncWheelUi();
 }
 
 
 void Widget::on_resetBtn_clicked()
 {
     wheel=0;
+    syncWheelUi();
 }
 void Widget::refreshPortCombo()
 {
