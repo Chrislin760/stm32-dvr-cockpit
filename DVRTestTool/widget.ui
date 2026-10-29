@@ -392,12 +392,18 @@
                   </property>
                  </widget>
                 </item>
-                <item>
+                <item alignment="Qt::AlignHCenter">
                  <widget class="QSlider" name="clutchSlider">
                   <property name="minimumSize">
                    <size>
                     <width>26</width>
                     <height>120</height>
+                   </size>
+                  </property>
+                  <property name="maximumSize">
+                   <size>
+                    <width>26</width>
+                    <height>16777215</height>
                    </size>
                   </property>
                   <property name="orientation">
@@ -441,12 +447,18 @@
                   </property>
                  </widget>
                 </item>
-                <item>
+                <item alignment="Qt::AlignHCenter">
                  <widget class="QSlider" name="brakeSlider">
                   <property name="minimumSize">
                    <size>
                     <width>26</width>
                     <height>120</height>
+                   </size>
+                  </property>
+                  <property name="maximumSize">
+                   <size>
+                    <width>26</width>
+                    <height>16777215</height>
                    </size>
                   </property>
                   <property name="orientation">
@@ -490,12 +502,18 @@
                   </property>
                  </widget>
                 </item>
-                <item>
+                <item alignment="Qt::AlignHCenter">
                  <widget class="QSlider" name="accSlider">
                   <property name="minimumSize">
                    <size>
                     <width>26</width>
                     <height>120</height>
+                   </size>
+                  </property>
+                  <property name="maximumSize">
+                   <size>
+                    <width>26</width>
+                    <height>16777215</height>
                    </size>
                   </property>
                   <property name="orientation">
