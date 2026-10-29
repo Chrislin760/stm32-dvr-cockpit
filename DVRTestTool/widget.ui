@@ -821,52 +821,65 @@
           </widget>
          </item>
          <item>
-          <widget class="CarTopWidget" name="carTop" native="true">
+          <spacer name="rightTopSpacer">
+           <property name="orientation">
+            <enum>Qt::Vertical</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>20</width>
+             <height>40</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btn_openVehicleStatus">
            <property name="minimumSize">
             <size>
              <width>0</width>
-             <height>220</height>
+             <height>104</height>
             </size>
+           </property>
+           <property name="maximumSize">
+            <size>
+             <width>16777215</width>
+             <height>112</height>
+            </size>
+           </property>
+           <property name="cursor">
+            <cursorShape>PointingHandCursor</cursorShape>
+           </property>
+           <property name="text">
+            <string>🚘 打开车身控制面板</string>
            </property>
           </widget>
          </item>
          <item>
-          <layout class="QGridLayout" name="lightGrid">
-           <property name="horizontalSpacing">
-            <number>8</number>
+          <widget class="QLabel" name="vehicleHintLabel">
+           <property name="text">
+            <string>车灯 / 车身状态在独立面板里，可与本窗口同时操作</string>
            </property>
-           <property name="verticalSpacing">
-            <number>6</number>
+           <property name="alignment">
+            <set>Qt::AlignCenter</set>
            </property>
-           <item row="0" column="0">
-            <widget class="QCheckBox" name="leftTurnCheck">
-             <property name="text">
-              <string>左转向</string>
-             </property>
-            </widget>
-           </item>
-           <item row="0" column="1">
-            <widget class="QCheckBox" name="rightTurnCheck">
-             <property name="text">
-              <string>右转向</string>
-             </property>
-            </widget>
-           </item>
-           <item row="1" column="0">
-            <widget class="QCheckBox" name="lowBeamCheck">
-             <property name="text">
-              <string>近光灯</string>
-             </property>
-            </widget>
-           </item>
-           <item row="1" column="1">
-            <widget class="QCheckBox" name="highBeamCheck">
-             <property name="text">
-              <string>远光灯</string>
-             </property>
-            </widget>
-           </item>
-          </layout>
+           <property name="wordWrap">
+            <bool>true</bool>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <spacer name="rightBottomSpacer">
+           <property name="orientation">
+            <enum>Qt::Vertical</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>20</width>
+             <height>40</height>
+            </size>
+           </property>
+          </spacer>
          </item>
         </layout>
        </widget>

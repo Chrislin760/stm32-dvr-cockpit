@@ -1,24 +1,22 @@
 #include "widget.h"
 #include "ui_widget.h"
+#include "vehiclestatusdialog.h"
+#include "themehelper.h"
 #include <QDateTime>
 #include <QFile>
+#include <QGuiApplication>
 #include <QIcon>
 #include <QMessageBox>
+#include <QScreen>
 #include <QSignalBlocker>
 #include <QPixmap>
 
 /* ---------------------------------------------------------------
- *  UI 素材 / 主题相关的两个小工具
+ *  UI 素材 / 主题相关的小工具
  * --------------------------------------------------------------- */
 
-// 从 common/resources.qrc 里把暗黑主题读到本窗口。
-// 注意 devicePixelRatio 不用管，Qt 自己会缩放。
-static void applyTheme(QWidget *w)
-{
-    QFile f(QStringLiteral(":/theme.qss"));
-    if (f.open(QIODevice::ReadOnly))
-        w->setStyleSheet(QString::fromUtf8(f.readAll()));
-}
+// applyTheme() 已经搬到 common/themehelper.h 了 —— 车身状态子窗口也要用同一份，
+// 原来写成 static 只有本文件能用。
 
 // 按百分比裁图 —— pedal.jpg 是一张 3 个踏板并排的图，
 // 靠这个函数把左/中/右各切一块出来当三个踏板的"照片"。
@@ -132,6 +130,13 @@ Widget::Widget(QWidget *parent)
     scanTimer->setInterval(1000);
     connect(scanTimer, &QTimer::timeout, this, &Widget::onScanTimeout);
     scanTimer->start();
+
+    /* ---------- 4-B：车身状态面板（独立非模态子窗口） ---------- */
+
+    // 对象现在就建好，但【不 show】。原因见 widget.h 里那几行注释：
+    // 四个灯的复选框真身在这个对象里，主窗口 readState() 每帧都要读它。
+    // 如果改成"点按钮才 new"，窗口没打开时 readState() 就没地方取值了。
+    m_vehicleDlg = new VehicleStatusDialog(this);
 }
 
 Widget::~Widget()
@@ -164,10 +169,10 @@ void Widget::readState(CarFrame& f)
     f.acc=ui->accSlider->value();
     f.brake=ui->brakeSlider->value();
     f.clutch=ui->clutchSlider->value();
-    f.leftTurn=ui->leftTurnCheck->isChecked();
-    f.rightTurn=ui->rightTurnCheck->isChecked();
-    f.lowBeam=ui->lowBeamCheck->isChecked();
-    f.highBeam=ui->highBeamCheck->isChecked();
+    f.leftTurn=m_vehicleDlg->leftTurn();
+    f.rightTurn=m_vehicleDlg->rightTurn();
+    f.lowBeam=m_vehicleDlg->lowBeam();
+    f.highBeam=m_vehicleDlg->highBeam();
     f.brakeLight=(f.brake>0);
     f.wheel=wheel;
 
@@ -208,9 +213,11 @@ void Widget::sendFrame()
     ui->speedDial->setSpeed(f.speed);
     ui->gearPlate->setActive(f.gear);
 
-    // 车身灯：点哪个灯，车上对应位置就亮哪个
-    ui->carTop->setLights(f.leftTurn, f.rightTurn,
-                          f.lowBeam, f.highBeam, f.brakeLight);
+    // 车身灯在独立面板里画。这里喂的是 f（已经被 boardState 覆盖过的"生效值"），
+    // 不是复选框的原值 —— 板子在线时灯是板子说了算的，车身图必须跟板子走。
+    m_vehicleDlg->applyLightState(f.leftTurn, f.rightTurn,
+                                   f.lowBeam, f.highBeam,
+                                   f.brakeLight, boardOnline);
 
     // 方向盘三件套一起跟着走。注意这里【不能】用 syncWheelUi()：
     // 板子在线时 f.wheel 来自 boardState，只该"显示"，不该反写回 wheel 变量，
@@ -375,4 +382,39 @@ void Widget::onOfflineTimeout()
     ui->boardStateLabel->setText("板子未连接");
     // 注意：这里【不要】动 m_autoReconnect —— 这是意外掉线，用户没要求断开，
     // 所以保持 true，等板子回来时自动重连。只有用户点"断开板子"才置 false。
+}
+
+// ------------------------------------------------------------------
+//  4-B：车身状态面板
+// ------------------------------------------------------------------
+
+void Widget::on_btn_openVehicleStatus_clicked()
+{
+    // show() 而不是 exec()：
+    //   exec() 会起一个【局部事件循环】，把父窗口的输入锁死 —— 方向盘拖不动、
+    //   油门拖不动，正好和需求相反。show() 只是让窗口可见，两个窗口各自跑各自的
+    //   事件循环，真正实现"一边开车一边看灯"。
+    if (!m_vehicleDlg->isVisible())
+    {
+        // 第一次打开时贴着主窗口右边放，别挡住方向盘和油门
+        QRect avail = screen() ? screen()->availableGeometry() : QRect(0, 0, 1920, 1080);
+        int x = geometry().right() + 12;
+        int y = geometry().top();
+
+        // 右边放不下就退回主窗口上面居中
+        if (x + m_vehicleDlg->width() > avail.right())
+        {
+            x = geometry().center().x() - m_vehicleDlg->width() / 2;
+            y = geometry().center().y() - m_vehicleDlg->height() / 2;
+        }
+        // 兜底：别跑到屏幕外面（多屏/小屏都可能踩到）
+        x = qBound(avail.left(), x, qMax(avail.left(), avail.right() - m_vehicleDlg->width()));
+        y = qBound(avail.top(),  y, qMax(avail.top(),  avail.bottom() - m_vehicleDlg->height()));
+
+        m_vehicleDlg->move(x, y);
+    }
+
+    m_vehicleDlg->show();
+    m_vehicleDlg->raise();            // 盖在主窗口上面，别一打开就被遮住
+    m_vehicleDlg->activateWindow();
 }

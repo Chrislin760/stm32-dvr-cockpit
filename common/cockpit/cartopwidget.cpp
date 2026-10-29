@@ -95,6 +95,70 @@ static void killAllLamps(QImage &img)
     }
 }
 
+/**
+ * 把原图那块深灰底抠成透明。
+ *
+ * 为什么必须抠：car_top.jpg 的背景是 #22252A 左右，比暗色面板 #131417 亮一截。
+ * 光靠 fadeEdges（径向淡出）只在最外圈把 alpha 打掉，左右两侧中段还留着 80% 不透明，
+ * 于是控件边界就露出一块比面板亮的方形……放在主窗口里不明显，放大到独立窗口里一眼就看见。
+ *
+ * 做法：
+ *   1. 取图最外一圈像素的平均色当"背景色"（避开画面内容，且能吃掉一点 JPEG 偏色）；
+ *   2. 逐像素算它和背景色的最大通道差 d；
+ *      d 很小 → 就是背景，alpha 归 0；
+ *      d 很大 → 是车身上的东西，alpha 保持 255；
+ *      中间 → 线性过渡，避免车身边缘出现一圈硬锯齿。
+ *
+ * 阈值 14 / 34 是量出来的：背景自身的渐晕（暗角）在 ±10 以内，车漆至少差 150。
+ * 车身底下那片阴影会被一起抠掉，但面板本来就是黑的，掉了反而更干净。
+ */
+static void keyOutBackground(QImage &img, int lo = 14, int hi = 34)
+{
+    if (img.isNull())
+        return;
+
+    // ---- 1. 边框一圈求平均色 ----
+    long sr = 0, sg = 0, sb = 0, n = 0;
+    const int W = img.width(), H = img.height();
+    for (int x = 0; x < W; ++x)
+    {
+        for (int y : {0, H - 1})
+        {
+            const QRgb c = img.pixel(x, y);
+            sr += qRed(c); sg += qGreen(c); sb += qBlue(c); ++n;
+        }
+    }
+    for (int y = 0; y < H; ++y)
+    {
+        for (int x : {0, W - 1})
+        {
+            const QRgb c = img.pixel(x, y);
+            sr += qRed(c); sg += qGreen(c); sb += qBlue(c); ++n;
+        }
+    }
+    const int br = int(sr / n), bg = int(sg / n), bb = int(sb / n);
+
+    // ---- 2. 逐像素按"离背景色多远"给 alpha ----
+    for (int y = 0; y < H; ++y)
+    {
+        QRgb *line = reinterpret_cast<QRgb *>(img.scanLine(y));
+        for (int x = 0; x < W; ++x)
+        {
+            const QRgb c  = line[x];
+            const int  r  = qRed(c), g = qGreen(c), b = qBlue(c);
+            const int  dr = qAbs(r - br), dg = qAbs(g - bg), db = qAbs(b - bb);
+            const int  d  = qMax(dr, qMax(dg, db));
+
+            int a;
+            if (d <= lo)      a = 0;
+            else if (d >= hi) a = 255;
+            else              a = (d - lo) * 255 / (hi - lo);
+
+            line[x] = qRgba(r, g, b, a);
+        }
+    }
+}
+
 static QPixmap buildCarPixmap()
 {
     const QPixmap src(QStringLiteral(":/images/car_top.jpg"));
@@ -106,6 +170,7 @@ static QPixmap buildCarPixmap()
                      .convertToFormat(QImage::Format_ARGB32);
 
     killAllLamps(img);
+    keyOutBackground(img);
     fadeEdges(img);
     return QPixmap::fromImage(img);
 }

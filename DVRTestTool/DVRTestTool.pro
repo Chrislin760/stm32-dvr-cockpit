@@ -13,6 +13,7 @@ SOURCES += \
     boardlink.cpp \
     main.cpp \
     widget.cpp \
+    vehiclestatusdialog.cpp \
     $$COCKPIT/steerwheelwidget.cpp \
     $$COCKPIT/speeddialwidget.cpp \
     $$COCKPIT/gearplatewidget.cpp \
@@ -22,7 +23,9 @@ SOURCES += \
 HEADERS += \
     boardlink.h \
     widget.h \
+    vehiclestatusdialog.h \
     ../common/protocol.h \
+    ../common/themehelper.h \
     $$COCKPIT/steerwheelwidget.h \
     $$COCKPIT/speeddialwidget.h \
     $$COCKPIT/gearplatewidget.h \
@@ -30,7 +33,8 @@ HEADERS += \
     $$COCKPIT/cartopwidget.h
 
 FORMS += \
-    widget.ui
+    widget.ui \
+    vehiclestatusdialog.ui
 
 # 公共协议头放在 ../common，三个工程共用同一份
 INCLUDEPATH += $$PWD/../common

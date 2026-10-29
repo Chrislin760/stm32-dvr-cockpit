@@ -13,6 +13,8 @@ class Widget;
 }
 QT_END_NAMESPACE
 
+class VehicleStatusDialog;
+
 class Widget : public QWidget
 {
     Q_OBJECT
@@ -42,6 +44,9 @@ private slots:
     void onWheelDragged(int deg);     // 鼠标直接拖方向盘
     void onWheelDialMoved(int v);     // 拖右下角的小旋钮
 
+    // ---- 车身状态面板（4-B：拆成独立非模态子窗口）----
+    void on_btn_openVehicleStatus_clicked();
+
 private:
     Ui::Widget *ui;
     QTcpSocket* socket;
@@ -61,5 +66,10 @@ private:
 
     void refreshPortCombo();          // 重新枚举串口填进下拉框
     void syncWheelUi();               // 把 wheel 变量同步到 方向盘/旋钮/文字 三处
+
+    // 车身状态面板。构造时就把对象建好但【不 show】：
+    // 四个灯的复选框状态存在这个对象里，主窗口 readState() 随时能读，
+    // 不需要在主窗口再养一份 bool 去跟它同步，也不怕窗口没打开时读到空指针。
+    VehicleStatusDialog *m_vehicleDlg = nullptr;
 };
 #endif // WIDGET_H
