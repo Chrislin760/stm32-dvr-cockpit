@@ -4,8 +4,6 @@
 #include <QFile>
 #include <QIcon>
 #include <QMessageBox>
-#include <QPainter>
-#include <QRadialGradient>
 #include <QSignalBlocker>
 #include <QPixmap>
 
@@ -38,23 +36,7 @@ static QPixmap cropFrac(const QPixmap &src, qreal x0, qreal x1, qreal y0, qreal 
 // 把图片边缘做成径向淡出，融进面板背景。
 // 车身俯视图四周本来就是深灰底，直接贴上去会在面板上露出一块方底，
 // 用 DestinationIn + 径向渐变把外圈 alpha 打掉就看不出来了。
-static QPixmap fadeEdges(const QPixmap &src, qreal solidRatio = 0.68)
-{
-    if (src.isNull())
-        return QPixmap();
-    // jpg 没有 alpha 通道，先转成带 alpha 的格式，DestinationIn 才有地方写透明度
-    QImage img = src.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
-    QPainter p(&img);
-    p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
-    QRadialGradient g(img.width() / 2.0, img.height() / 2.0,
-                      qMax(img.width(), img.height()) * 0.5);
-    g.setColorAt(0.0,        QColor(0, 0, 0, 255));
-    g.setColorAt(solidRatio, QColor(0, 0, 0, 255));
-    g.setColorAt(1.0,        QColor(0, 0, 0, 0));
-    p.fillRect(img.rect(), g);
-    p.end();
-    return QPixmap::fromImage(img);
-}
+// 注：车顶图那套现在已经搬进 CarTopWidget，这里只剩踏板在用 cropFrac。
 
 Widget::Widget(QWidget *parent)
     : QWidget(parent)
@@ -95,12 +77,8 @@ Widget::Widget(QWidget *parent)
                                 .scaledToHeight(pedalH, Qt::SmoothTransformation));
     }
 
-    // 车身俯视监控图（原图四周留白很多，先裁紧再放大，边缘做淡出融进面板）
-    const QPixmap carSrc(QStringLiteral(":/images/car_top.jpg"));
-    if (!carSrc.isNull())
-        ui->carTop->setPixmap(fadeEdges(cropFrac(carSrc, 0.15, 0.85, 0.03, 0.97)
-                                        .scaled(300, 300, Qt::KeepAspectRatio,
-                                                Qt::SmoothTransformation)));
+    // 车身俯视监控图现在是 CarTopWidget，素材在它自己的构造函数里装配
+    // （裁紧 + 边缘淡出 + 灯位标定都在那边，widget.cpp 不用管）
 
     // 7 个挡位 radio 是隐藏的（只用来让 readState() 读 isChecked()），
     // 把它们绑到挡位底板上，用户点底板 = 点 radio
@@ -229,6 +207,10 @@ void Widget::sendFrame()
     ui->speedLabel->setText(QString("%1 km/h").arg(f.speed, 0, 'f', 1));
     ui->speedDial->setSpeed(f.speed);
     ui->gearPlate->setActive(f.gear);
+
+    // 车身灯：点哪个灯，车上对应位置就亮哪个
+    ui->carTop->setLights(f.leftTurn, f.rightTurn,
+                          f.lowBeam, f.highBeam, f.brakeLight);
 
     // 方向盘三件套一起跟着走。注意这里【不能】用 syncWheelUi()：
     // 板子在线时 f.wheel 来自 boardState，只该"显示"，不该反写回 wheel 变量，

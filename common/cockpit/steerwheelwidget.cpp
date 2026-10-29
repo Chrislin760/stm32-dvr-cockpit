@@ -110,14 +110,6 @@ void SteerWheelWidget::paintEvent(QPaintEvent *)
     p.setPen(Qt::NoPen);
     p.setBrush(QColor(0xE5, 0x35, 0x2B));
     p.drawPolygon(mark);
-
-    // ---------- 4. 拖动时高亮一圈，给点反馈 ----------
-    if (m_dragging)
-    {
-        p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(QColor(0xE5, 0x35, 0x2B, 150), 2));
-        p.drawEllipse(c, r + 6.0, r + 6.0);
-    }
 }
 
 // ------------------------------------------------------------------

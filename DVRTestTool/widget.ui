@@ -821,15 +821,12 @@
           </widget>
          </item>
          <item>
-          <widget class="QLabel" name="carTop">
+          <widget class="CarTopWidget" name="carTop" native="true">
            <property name="minimumSize">
             <size>
              <width>0</width>
              <height>220</height>
             </size>
-           </property>
-           <property name="alignment">
-            <set>Qt::AlignCenter</set>
            </property>
           </widget>
          </item>
@@ -960,6 +957,12 @@
   </widget>
  </widget>
  <customwidgets>
+  <customwidget>
+   <class>CarTopWidget</class>
+   <extends>QWidget</extends>
+   <header>cartopwidget.h</header>
+   <container>0</container>
+  </customwidget>
   <customwidget>
    <class>CockpitDial</class>
    <extends>QDial</extends>
