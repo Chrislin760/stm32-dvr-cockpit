@@ -1,0 +1,43 @@
+# ===== Qt 构建产物 =====
+build/
+debug/
+release/
+Makefile
+Makefile.Debug
+Makefile.Release
+*.o
+moc_*.cpp
+ui_*.h
+qrc_*.cpp
+*.exe
+*.dll
+
+# ===== Keil / ARM 编译产物 =====
+*.axf
+*.hex
+*.bin
+*.map
+*.lst
+*.crf
+*.d
+*.dep
+*.iex
+*.lnp
+*.sct
+*.htm
+*.build_log.htm
+*.uvguix.*
+JLinkLog.txt
+
+# ===== 编辑器 / 备份 =====
+*.user
+*.bak
+*.bak_*
+*.bare_bak
+*.diag
+*~
+
+# ===== 系统垃圾 =====
+Thumbs.db
+desktop.ini
+.DS_Store

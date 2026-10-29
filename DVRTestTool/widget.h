@@ -1,0 +1,60 @@
+#ifndef WIDGET_H
+#define WIDGET_H
+
+#include <QWidget>
+#include <QTcpSocket>
+#include <QTimer>
+#include <QStringList>
+#include "protocol.h"
+#include "boardlink.h"
+QT_BEGIN_NAMESPACE
+namespace Ui {
+class Widget;
+}
+QT_END_NAMESPACE
+
+class Widget : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit Widget(QWidget *parent = nullptr);
+    ~Widget() override;
+
+private slots:
+    void on_connectBtn_clicked();
+
+    void on_leftBtn_clicked();
+
+    void on_rightBtn_clicked();
+
+    void on_resetBtn_clicked();
+    void sendFrame();
+    void onBoardStateReady(const BoardState &state); // 收到一帧板子数据
+    void onBoardDisconnected();                      // 串口被拔/出错
+    void onOfflineTimeout();
+
+    void on_portOpenBtn_clicked();
+
+    void onScanTimeout();             // 1s 扫一次串口列表 + 尝试自动重连
+
+private:
+    Ui::Widget *ui;
+    QTcpSocket* socket;
+    QTimer* sendTimer;
+    int wheel=0;
+    float speed=0;
+    void readState(CarFrame& f);
+    BoardLink *board       = nullptr; // 串口封装对象
+    BoardState boardState;            // 最近一次收到的板子状态
+    bool boardOnline       = false;   // 板子当前是否在线
+    QTimer *offlineTimer   = nullptr; // 离线判定定时器（800ms 没收到帧就算离线）
+
+    QTimer  *scanTimer     = nullptr; // 串口热插拔扫描定时器（1s）
+    QStringList m_lastPorts;          // 上次扫到的端口列表，用于判断是否需要刷新 UI
+    QString  m_lastPort;              // 上次成功打开的端口名，用于自动重连
+    bool     m_autoReconnect = false; // 用户意愿：true=允许自动重连，false=用户主动断开了
+
+    void refreshPortCombo();          // 重新枚举串口填进下拉框
+};
+#endif // WIDGET_H
