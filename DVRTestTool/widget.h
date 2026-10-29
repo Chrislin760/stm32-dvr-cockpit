@@ -75,6 +75,18 @@ private:
     void refreshPortCombo();          // 重新枚举串口填进下拉框
     void syncWheelUi();               // 把 wheel 变量同步到 方向盘/旋钮/文字 三处
 
+    // 板子在线时，方向盘这一类输入（拖盘子 / 转角旋钮 / 5 个按钮）必须整体禁用。
+    //
+    // 之前只靠 readState() 里 `if (boardOnline) f.wheel = boardState.wheel;` 覆盖，
+    // 结果是：按一下"左打"，syncWheelUi() 立刻把盘子转过去，下一帧（100ms 后）
+    // 又被板子数据覆盖回正 —— 用户看到的是"闪一下然后弹回去"，
+    // 既像 bug，又让人以为按钮坏了。
+    //
+    // 现在的做法：板子一接管就把这些控件 setEnabled(false)，
+    // 按钮在 QSS 的 QPushButton:disabled 下会变暗，用户一眼就知道"这块现在不归我管"。
+    // 断开/超时/拔线后立刻恢复。
+    void setSteerInputEnabled(bool on);
+
     // 车身状态面板。构造时就把对象建好但【不 show】：
     // 车门/安全带/灯的复选框状态存在这个对象里，主窗口 readState() 随时能读，
     // 不需要在主窗口再养一份 bool 去跟它同步，也不怕窗口没打开时读到空指针。

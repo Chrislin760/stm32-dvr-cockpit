@@ -298,9 +298,42 @@ void Widget::syncWheelUi()
     ui->wheelDial->setValue(wheel);
 }
 
+// 方向盘一类输入的可用性开关。板子接管时整体禁用，交接时恢复。
+// 注意：这里禁用只影响"用户输入"，不影响 syncWheelUi() 往控件上画值
+//       —— setEnabled(false) 的控件照样能被 setAngle()/setValue() 刷新。
+void Widget::setSteerInputEnabled(bool on)
+{
+    const QList<QWidget *> ws = {
+        ui->steerWheel,  ui->wheelDial,
+        ui->leftBtn,     ui->rightBtn,    ui->resetBtn,
+        ui->leftHardBtn, ui->rightHardBtn,
+    };
+    for (QWidget *w : ws)
+    {
+        if (w)
+            w->setEnabled(on);
+    }
+
+    if (!on)
+    {
+        ui->steerWheel->setToolTip(
+            QStringLiteral("方向盘正由板子接管，断开板子后才能手动操作"));
+        ui->wheelDial->setToolTip(
+            QStringLiteral("方向盘正由板子接管，断开板子后才能手动操作"));
+    }
+    else
+    {
+        ui->steerWheel->setToolTip(
+            QStringLiteral("拖动方向盘，滚轮微调，双击回正"));
+        ui->wheelDial->setToolTip(
+            QStringLiteral("转角旋钮：拖动精调，滚轮微调"));
+    }
+}
+
 // 鼠标直接拖方向盘
 void Widget::onWheelDragged(int deg)
 {
+    if (boardOnline) return;      // 板子接管中，手动操作无效（控件本身也已 setEnabled(false)）
     wheel = qBound(-180, deg, 180);
     syncWheelUi();
 }
@@ -308,11 +341,13 @@ void Widget::onWheelDragged(int deg)
 // 拖右下角的小旋钮 —— 第 7 课 Dial 那条链路
 void Widget::onWheelDialMoved(int v)
 {
+    if (boardOnline) return;
     wheel = qBound(-180, v, 180);
     syncWheelUi();
 }
 void Widget::on_leftBtn_clicked()
 {
+    if (boardOnline) return;
     wheel-=30;
     if(wheel<-180)
     {
@@ -324,6 +359,7 @@ void Widget::on_leftBtn_clicked()
 
 void Widget::on_rightBtn_clicked()
 {
+    if (boardOnline) return;
     wheel+=30;
     if(wheel>180)
     {
@@ -335,6 +371,7 @@ void Widget::on_rightBtn_clicked()
 
 void Widget::on_resetBtn_clicked()
 {
+    if (boardOnline) return;
     wheel=0;
     syncWheelUi();
 }
@@ -386,6 +423,7 @@ void Widget::on_portOpenBtn_clicked()
         m_autoReconnect = false;        // ★ 用户主动断开：明确表示"我不要它自己回来"
         ui->portOpenBtn->setText("连接板子");
         ui->boardStateLabel->setText("板子未连接");
+        setSteerInputEnabled(true);     // 方向盘还给用户
         return;
     }
 
@@ -418,6 +456,7 @@ void Widget::onBoardStateReady(const BoardState &state)
     {
         boardOnline = true;
         ui->boardStateLabel->setText("板子已连接 " + board->portName());
+        setSteerInputEnabled(false);       // 方向盘交给板子：按钮变暗、拖不动
     }
 }
 
@@ -427,6 +466,7 @@ void Widget::onBoardDisconnected()
     boardOnline = false;
     ui->portOpenBtn->setText("连接板子");
     ui->boardStateLabel->setText("板子未连接");
+    setSteerInputEnabled(true);            // 手动断开 → 方向盘还给用户
 }
 
 void Widget::onOfflineTimeout()
@@ -435,6 +475,7 @@ void Widget::onOfflineTimeout()
     boardOnline = false;
     offlineTimer->stop();
     ui->boardStateLabel->setText("板子未连接");
+    setSteerInputEnabled(true);            // 超时回退 → 方向盘还给用户
     // 注意：这里【不要】动 m_autoReconnect —— 这是意外掉线，用户没要求断开，
     // 所以保持 true，等板子回来时自动重连。只有用户点"断开板子"才置 false。
 }
@@ -507,12 +548,14 @@ void Widget::clearVehicleFault()
 //    连点三下语义就变成了"慢慢打"，演示时不好讲。
 void Widget::on_leftHardBtn_clicked()
 {
+    if (boardOnline) return;
     wheel = qBound(-180, wheel - 90, 180);
     syncWheelUi();
 }
 
 void Widget::on_rightHardBtn_clicked()
 {
+    if (boardOnline) return;
     wheel = qBound(-180, wheel + 90, 180);
     syncWheelUi();
 }
