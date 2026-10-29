@@ -29,6 +29,19 @@ struct CarLights {
     bool rearPos   = false;   // 后示廓灯
     bool fog       = false;   // 雾灯
     bool handbrake = false;   // 手刹
+
+    /**
+     * 倒车灯（挂 R 档时亮）。
+     *
+     * 为什么这个字段【故意不进 CarFrame 协议】：
+     *   它完全由档位推导出来（gear == 6），是"派生状态"而不是"独立状态"。
+     *   协议每加一个字段，三端（TestTool / Server / Client）+ 板子都要同步，
+     *   而且会多出一个可能不一致的真相源 —— 万一 gear=6 但 reverse=false，
+     *   看哪边都"有道理"，排查起来极难受。
+     *   能算出来的东西就不要存。调用方各自按 `disp.reverse = (f.gear == 6)` 填。
+     */
+    bool reverse   = false;
+
     // 车门
     bool doorFL = false, doorFR = false, doorRL = false, doorRR = false;
     // 安全带（true = 已系）
@@ -36,7 +49,54 @@ struct CarLights {
 
     bool anyBlink() const { return leftTurn || rightTurn || hazard; }
     bool anyDoor()  const { return doorFL || doorFR || doorRL || doorRR; }
+
+    /// 车内顶灯：任意一扇门打开就亮（真车就是这么接的，门框上的门控开关）。
+    /// 所以不单独存字段 —— 有门开就一定有顶灯，又是一条"能算就别存"。
+    bool cabinLight() const { return anyDoor(); }
 };
+
+/**
+ * 把「开关的原始意图」归一化成「真车实际会亮成什么样」。
+ *
+ * 这是全项目【唯一】一份联动规则。两个地方调它：
+ *   1. DVRTestTool::readState() —— 发出/落库之前，保证协议里没有"车上不存在的组合"；
+ *   2. VehicleStatusDialog::onUiToggled() —— 勾选之后，把归一化结果写回复选框，
+ *      免得用户看到"远光勾着、近光没勾，但近光却亮了"。
+ *
+ * 为什么要有第 2 处（既然第 1 处已经保证了数据正确）：
+ *   第 1 处只管数据，管不了界面。板子接管和故障注入会绕过界面直接改数据，
+ *   所以第 1 处是必须的兜底；而界面这层是为了"所见即所得"，两者职责不同，
+ *   但用的是同一份规则 —— 所以抽成这个函数，不要在两处各写一遍 if。
+ */
+inline void normalizeCarLights(CarLights &s)
+{
+    // ① 开远光时近光同时亮。
+    //    远光灯丝和近光灯丝是两个灯泡，但能开远光的前提一定是近光已经开着
+    //    （法规把近光定义为夜间基础照明）。松远光回到近光而不是回到全黑。
+    if (s.highBeam)
+        s.lowBeam = true;
+
+    // ② 双闪优先：双闪一开，左右转向开关被接管失效。
+    //    双闪是独立继电器，它工作的时候把左右转向灯【同时】接通，
+    //    此时拨转向杆没有任何效果。数据上必须把转向位清掉，
+    //    否则会出现"双闪 + 左转"这种电路上不存在的组合。
+    if (s.hazard)
+    {
+        s.leftTurn  = false;
+        s.rightTurn = false;
+    }
+
+    // ③ 雾灯前置条件：必须已有示廓灯或近光（GB 4785 对后雾灯的硬要求）。
+    //    不满足就真的不亮 —— 雾灯的作用是"让别的车看见我"，
+    //    连示廓灯都没开的车只挂个雾灯，后车会误判车宽。
+    if (s.fog && !(s.frontPos || s.rearPos || s.lowBeam))
+        s.fog = false;
+
+    // ④ 拉手刹时刹车灯亮（法规要求，提示后车"这车停住了"）。
+    //    所以刹车灯是【或】关系：踩踏板 或 拉手刹，任一成立就亮。
+    if (s.handbrake)
+        s.brake = true;
+}
 
 /**
  * 车身俯视状态监控

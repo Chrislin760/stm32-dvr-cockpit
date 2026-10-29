@@ -241,6 +241,25 @@
         </widget>
        </item>
        <item>
+        <widget class="QLabel" name="warnLabel">
+         <property name="minimumSize">
+          <size>
+           <width>0</width>
+           <height>62</height>
+          </size>
+         </property>
+         <property name="text">
+          <string/>
+         </property>
+         <property name="wordWrap">
+          <bool>true</bool>
+         </property>
+         <property name="alignment">
+          <set>Qt::AlignLeading|Qt::AlignLeft|Qt::AlignTop</set>
+         </property>
+        </widget>
+       </item>
+       <item>
         <spacer name="leftColSpacer">
          <property name="orientation">
           <enum>Qt::Vertical</enum>
@@ -347,6 +366,9 @@
             <property name="text">
              <string>双闪</string>
             </property>
+            <property name="toolTip">
+             <string>双闪优先：一开双闪，左右转向灯被接管失效。</string>
+            </property>
            </widget>
           </item>
           <item row="1" column="1">
@@ -359,6 +381,9 @@
             </property>
             <property name="text">
              <string>手刹</string>
+            </property>
+            <property name="toolTip">
+             <string>拉手刹时刹车灯同时点亮（法规要求，提示后车）。</string>
             </property>
            </widget>
           </item>
@@ -386,6 +411,9 @@
             <property name="text">
              <string>远光灯</string>
             </property>
+            <property name="toolTip">
+             <string>开远光会同时点亮近光（真车以近光为基础照明）。</string>
+            </property>
            </widget>
           </item>
           <item row="3" column="0">
@@ -411,6 +439,9 @@
             </property>
             <property name="text">
              <string>雾灯</string>
+            </property>
+            <property name="toolTip">
+             <string>法规：雾灯必须在示廓灯或近光已亮时才能开。勾它会自动打开前示廓灯。</string>
             </property>
            </widget>
           </item>

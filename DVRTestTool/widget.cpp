@@ -185,24 +185,9 @@ void Widget::readState(CarFrame& f)
     f.wheel=wheel;
 
     // ---- 车身面板上的开关（灯 / 车门 / 安全带）全部问子窗口要 ----
-    const CarLights L = m_vehicleDlg->readUi();
-    f.leftTurn  = L.leftTurn;
-    f.rightTurn = L.rightTurn;
-    f.hazard    = L.hazard;
-    f.lowBeam   = L.lowBeam;
-    f.highBeam  = L.highBeam;
-    f.drl       = L.drl;
-    f.frontPos  = L.frontPos;
-    f.rearPos   = L.rearPos;
-    f.fogLight  = L.fog;
-    f.handbrake = L.handbrake;
-    f.doorFL = L.doorFL;  f.doorFR = L.doorFR;
-    f.doorRL = L.doorRL;  f.doorRR = L.doorRR;
-    f.beltFL = L.beltFL;  f.beltFR = L.beltFR;
-    f.beltRL = L.beltRL;  f.beltRR = L.beltRR;
-
-    // 刹车灯由踏板决定，面板上没这个开关
-    f.brakeLight=(f.brake>0);
+    // 注意这里是【可写副本】：板子接管和故障注入会改它，
+    // 最后还要过一遍 normalizeCarLights() 才写进协议帧。
+    CarLights L = m_vehicleDlg->readUi();
 
     //挡位
     if(ui->gear1->isChecked()) f.gear=1;
@@ -213,12 +198,13 @@ void Widget::readState(CarFrame& f)
     else if(ui->gearR->isChecked()) f.gear=6;
     else f.gear=0;
 
+    // ---- 板子接管：方向盘 / 油门 / 转向灯 ----
     if (boardOnline)
     {
         f.wheel      = boardState.wheel;
         f.acc        = boardState.acc;
-        f.leftTurn   = boardState.leftTurn;
-        f.rightTurn  = boardState.rightTurn;
+        L.leftTurn   = boardState.leftTurn;
+        L.rightTurn  = boardState.rightTurn;
     }
 
     // ---- 故障注入：3 秒内强制双闪 + 刹车到底 + fault 标志 ----
@@ -228,8 +214,50 @@ void Widget::readState(CarFrame& f)
         f.fault      = true;
         f.hazard     = true;
         f.brake      = 100;
-        f.brakeLight = true;
     }
+
+    // 刹车灯先按踏板算（面板上没有这个开关）。
+    // 手刹那一路不写在这里 —— 交给 normalizeCarLights()，规则只留一份。
+    L.brake = (f.brake > 0);
+
+    // ================================================================
+    //  现实联动归一化 —— 规则本体在 common/cockpit/cartopwidget.h
+    //  的 normalizeCarLights()，这里只是调用点。
+    //
+    //  为什么调用点必须在这一行（而不是只在界面里拦）：
+    //    readState 末尾是"人的意图"变成"车辆真实状态"的分界线，和
+    //    updateDynamics() 是同一条缝：一个算速度，一个算灯。
+    //    过了这一行，下游全是只读 —— 协议序列化、落库、GameServer 表格、
+    //    GameClient 显示、串口下发板子。它们看到的都是"真车会怎么亮"。
+    //
+    //    只在界面里做（勾远光时顺手勾近光）挡不住板子接管和故障注入，
+    //    那两条路是直接改 L 的；只在画图时兜底（CarTopWidget::setState）
+    //    则数据库里存的仍是原始值，以后拿 CSV 算"夜间开灯率"就是错的。
+    // ================================================================
+    normalizeCarLights(L);
+
+    // ---- 归一化完之后才写进协议帧 ----
+    // 注意拷贝方向：这里是 L → f，不是 f → L。
+    // 早先的写法是把复选框的值直接逐个写进 f，然后再就地改 f；
+    // 现在改成先在一个 CarLights 里算完，最后一次性搬过去 ——
+    // 因为界面那层也要用同一份规则，只有 CarLights 是两边都能装的结构。
+    f.leftTurn  = L.leftTurn;
+    f.rightTurn = L.rightTurn;
+    f.hazard    = L.hazard;
+    f.lowBeam   = L.lowBeam;
+    f.highBeam  = L.highBeam;
+    f.drl       = L.drl;
+    f.frontPos  = L.frontPos;
+    f.rearPos   = L.rearPos;
+    f.fogLight  = L.fog;
+    f.handbrake = L.handbrake;
+    f.brakeLight= L.brake;
+    f.doorFL = L.doorFL;  f.doorFR = L.doorFR;
+    f.doorRL = L.doorRL;  f.doorRR = L.doorRR;
+    f.beltFL = L.beltFL;  f.beltFR = L.beltFR;
+    f.beltRL = L.beltRL;  f.beltRR = L.beltRR;
+    // 倒车灯不在协议里：它由 gear==6 推导，是纯显示量。
+    // 见 CarLights::reverse 的注释 —— 能算出来的状态不要存第二份。
 
     // ---- 纵向动力学 ----
     // 注意 f.speed 是整个流程的【最终产物】：前面所有输入（踏板、档位、手刹）
@@ -410,8 +438,10 @@ void Widget::sendFrame()
     disp.doorRL = f.doorRL;  disp.doorRR = f.doorRR;
     disp.beltFL = f.beltFL;  disp.beltFR = f.beltFR;
     disp.beltRL = f.beltRL;  disp.beltRR = f.beltRR;
+    // 倒车灯是派生量：挂 R 档就亮，不用协议里存一份
+    disp.reverse = (f.gear == 6);
 
-    m_vehicleDlg->applyState(disp, f.fault, boardOnline);
+    m_vehicleDlg->applyState(disp, f.fault, boardOnline, f.speed);
 
     // 方向盘三件套一起跟着走。注意这里【不能】用 syncWheelUi()：
     // 板子在线时 f.wheel 来自 boardState，只该"显示"，不该反写回 wheel 变量，

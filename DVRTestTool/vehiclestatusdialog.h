@@ -41,14 +41,18 @@ public:
     /**
      * 把"这一帧真正生效"的状态画到车身上。
      *
-     * 注意传进来的不是复选框的值，而是 readState() 里被板子数据覆盖之后的 f：
+     * 注意传进来的不是复选框的值，而是 readState() 里被板子数据覆盖、
+     * 并且已经过"现实联动归一化"之后的 f：
      * 板子在线时灯是板子说了算的，车身图必须跟着板子走，不能跟着复选框走。
      *
      * @param fault      是否处于故障/事故状态
      * @param fromBoard  这一帧是不是来自板子。是的话把复选框也刷成板子的值，
      *                   免得用户看到"复选框没勾但灯亮着"。
+     * @param speedKmh   这一帧的车速。报警判断要用（车门/安全带都跟车速有关）——
+     *                   注意这是"整车状态"的一部分，别指望对话框自己去问主窗口。
      */
-    void applyState(const CarLights &s, bool fault, bool fromBoard);
+    void applyState(const CarLights &s, bool fault, bool fromBoard,
+                    double speedKmh = 0.0);
 
 signals:
     /// 点了"模拟发生故障"
@@ -59,6 +63,29 @@ private slots:
     void onOneSideChanged();     // "只开一侧" 勾上/取消，或左/右换了
 
 private:
+    /**
+     * 按现实规则生成报警文字（空字符串 = 无报警）。
+     *
+     * 两条规则都跟车速挂钩，这是它们和"灯"最大的区别：
+     *   车停着开门、车停着不系安全带，都是完全正常的操作，不该报警；
+     *   车跑起来（>5km/h）才叫"行驶中"，才有危险。
+     *
+     *   车门：>5 km/h 且任意一扇门开着 —— 真车会"叮叮叮"响，仪表盘亮门未关灯
+     *   安全带：>20 km/h 且有人没系 —— 法规要求 20km/h 起提醒，
+     *          所以低速挪车时一直响是不正常的（很多车 20 以上才叫）
+     */
+    QString buildWarning(const CarLights &s, double speedKmh) const;
+
+    /**
+     * 把一整套状态写回复选框（用 QSignalBlocker 挡住 toggled，不会递归）。
+     *
+     * 两处用到：
+     *   applyState() 里 fromBoard 分支 —— 板子说了算，复选框跟着板子走；
+     *   onUiToggled()  —— 归一化（远光带近光、双闪压转向…）的结果写回去，
+     *                     免得用户看到"远光勾着、近光没勾，近光却亮着"。
+     */
+    void setUiFromState(const CarLights &s);
+
     /**
      * 转向灯这一组输入的可用性开关。
      *
@@ -74,6 +101,17 @@ private:
 
     Ui::VehicleStatusDialog *ui;
     bool m_fromBoard = false;    // 上一帧是不是板子说了算
+
+    // 上一帧的报警文字。applyState 是 10Hz，报警文字不变时不要每帧
+    // 都 setText —— 那会触发无谓的样式重算和重绘。
+    QString m_lastWarn;
+
+    // 刹车灯 / 倒车灯这两个"没有对应复选框"的状态，记一份最近值。
+    // 原因：用户点任意一个复选框时 onUiToggled() 会拿 readUi() 重画车身，
+    // 而 readUi() 读不到刹车灯和倒车灯（它们由踏板和档位决定），
+    // 不记这一份的话，画面上的刹车灯会灭 100ms 再亮回来 —— 看起来很脏。
+    bool m_liveBrake   = false;
+    bool m_liveReverse = false;
 };
 
 #endif // VEHICLESTATUSDIALOG_H

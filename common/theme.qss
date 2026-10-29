@@ -420,3 +420,20 @@ QLabel#hintLabel {
     color: #6E7178;
     font-size: 11px;
 }
+
+/* ---- 行报警（行驶中车门未关 / 未系安全带）----
+   alarm 属性由 VehicleStatusDialog 用 setProperty() 切换，
+   只在报警文字真的变了的时候才重新 polish，所以这里不用担心性能。 */
+QLabel#warnLabel {
+    font-size: 12px;
+    font-weight: 600;
+    color: #5C5F66;
+    padding: 2px 4px;
+}
+QLabel#warnLabel[alarm="true"] {
+    color: #FFD9D4;
+    background-color: rgba(190, 45, 35, 30%);
+    border: 1px solid rgba(229, 53, 43, 70%);
+    border-radius: 6px;
+    padding: 5px 8px;
+}

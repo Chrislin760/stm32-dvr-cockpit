@@ -488,6 +488,33 @@ void CarTopWidget::paintEvent(QPaintEvent *)
     drawRear(rearL, true);
     drawRear(rearR, false);
 
+    // ================= 倒车灯 =================
+    // 位置在尾灯【内侧】的行李箱盖/尾门上（真实车上倒车灯就在这个位置：
+    // 要么是尾灯组靠内的那个白色灯碗，要么是尾门上的独立灯）。
+    //
+    // 为什么不做进上面 drawRear 的优先级链：
+    //   尾灯组内部那几个是"同一个灯碗换颜色"（转向/刹车/雾灯共用一个壳），
+    //   所以有优先级、只能亮一个。倒车灯是【独立的灯碗】，跟它们互斥关系，
+    //   踩刹车同时挂 R 档时两个都该亮 —— 塞进优先级链反而会把它压掉。
+    //
+    // 为什么先画一个深色椭圆底：
+    //   车身是亮银色，白色灯用 Plus 混合打上去直接过曝成一片白，
+    //   等于没画。真车从这个角度看也是"深色灯壳里一个亮点"，
+    //   所以先压一个暗灯壳，白色才立得起来。
+    if (m_s.reverse)
+    {
+        const QColor revWhite(0xF4, 0xF8, 0xFF);
+        const QColor lensDark(0x23, 0x26, 0x2C, 205);
+
+        for (double nx : {0.404, 0.596})
+        {
+            p.setPen(Qt::NoPen);
+            p.setBrush(lensDark);
+            p.drawEllipse(P(nx, REAR_Y + 0.002), RX(0.017), RY(0.021));
+            drawLamp(p, P(nx, REAR_Y + 0.002), RX(0.011), RY(0.014), revWhite, 1.00);
+        }
+    }
+
     // ================= 前灯组 =================
     // 远光 > 近光 > 日行灯（真车开近光时日行灯会自己灭，这里直接覆盖）
     if (m_s.highBeam)
@@ -524,6 +551,21 @@ void CarTopWidget::paintEvent(QPaintEvent *)
         p.setPen(QPen(QColor(0xFF, 0x3A, 0x28, 230), qMax(1.5, dst.width() * 0.006)));
         p.drawEllipse(P(0.300, 0.318), RX(0.026), RY(0.020));
         p.drawEllipse(P(0.700, 0.318), RX(0.026), RY(0.020));
+    }
+
+    // ================= 车内顶灯（开门亮）=================
+    // 从正上方俯视，顶灯亮起来的样子就是"座舱里那一片被照亮"：
+    // 一块暖色柔光 + 中间一个更亮的灯碗，而不是真的画个灯。
+    //
+    // 这里用 SourceOver（drawBlob 的 add=false）而不是 Plus 混合：
+    // 车身是亮银色，Plus 叠暖光会直接过曝成一片白，"暖"的感觉全丢了。
+    // SourceOver 相当于给座舱蒙一层暖色玻璃，能看出车身轮廓。
+    if (m_s.cabinLight())
+    {
+        const QColor cabin(0xFF, 0xD2, 0x8A);
+        drawBlob(p, P(0.500, 0.492), RX(0.150), RY(0.235), cabin, 0.30, false);
+        drawBlob(p, P(0.500, 0.492), RX(0.045), RY(0.060),
+                 QColor(0xFF, 0xF2, 0xD2), 0.55, true);   // 灯碗高光
     }
 
     // ================= 车门 =================
