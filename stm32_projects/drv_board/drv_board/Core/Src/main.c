@@ -425,9 +425,11 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
 
   /*Configure GPIO pin : PB14 */
+  /* 板上 K1，低电平按下 → 必须上拉。注意 Key_Init() 在 main 的 USER CODE BEGIN 2
+     里又配了一次 PB14，那次才是最终生效的（后配覆盖先配），两处都要是 PULLUP。 */
   GPIO_InitStruct.Pin = GPIO_PIN_14;
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Pull = GPIO_PULLUP;
   HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
   /*Configure GPIO pin : PA8 */
@@ -438,22 +440,52 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
 /* USER CODE BEGIN MX_GPIO_Init_2 */
+/* ---- 编码器 PB0(S2) / PB1(Key)：普通输入 ----
+ * 必须上拉：这三个信号都是"按下/导通 → 拉低"，空闲时靠上拉拉高。
+ * 配 NOPULL 而板上又没外部上拉时，引脚悬空 → 读数随手指/湿度乱跳，
+ * 表现为 acc 自己慢慢涨、左右转向灯自己翻。内部上拉约 40kΩ，有外部上拉时并联也无害。 */
 GPIO_InitStruct.Pin=GPIO_PIN_0 | GPIO_PIN_1;
 GPIO_InitStruct.Mode=GPIO_MODE_INPUT;
-GPIO_InitStruct.Pull=GPIO_NOPULL;
+GPIO_InitStruct.Pull=GPIO_PULLUP;
 HAL_GPIO_Init(GPIOB,&GPIO_InitStruct);
 
+/* ---- 编码器 PB12(S1)：上升沿中断。同理必须上拉，否则中断乱进 ---- */
 GPIO_InitStruct.Pin   = GPIO_PIN_12;
 GPIO_InitStruct.Mode  = GPIO_MODE_IT_RISING;
-GPIO_InitStruct.Pull  = GPIO_NOPULL;
+GPIO_InitStruct.Pull  = GPIO_PULLUP;
 HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
-HAL_NVIC_SetPriority(EXTI15_10_IRQn, 5, 0);
+/* ---- 编码器中断优先级：7，不是 5 ----
+ * 原因：RotaryEncoder_IRQ_Callback() 里有 mdelay(2) 做防抖，也就是【中断里忙等 2ms】。
+ * 如果这里设成 5（和 USART1 同优先级），那么这 2ms 内 USART1 的接收中断进不来；
+ * 115200 下 1 字节只要 87µs，2ms 能压掉 20 多个字节 → 串口 Overrun，
+ * 表现是"一转旋钮，下行 P 帧就失灵"。
+ * 设成 7（数值更大 = 优先级更低）→ USART1(5) 可以抢占编码器中断，串口不受影响。
+ * 7 仍然 ≥ configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY(5)，将来要在这里用
+ * xQueueSendFromISR 之类也合法。 */
+HAL_NVIC_SetPriority(EXTI15_10_IRQn, 7, 0);
 HAL_NVIC_EnableIRQ(EXTI15_10_IRQn);
 /* USER CODE END MX_GPIO_Init_2 */
 }
 
 /* USER CODE BEGIN 4 */
+/**
+  * @brief  外部中断统一入口（HAL 里是 __weak 空函数，不实现就什么都不发生）
+  * @note   编码器 S1 相（PB12）接了 EXTI 上升沿：
+  *           PB12 上升沿 → EXTI15_10_IRQHandler → HAL_GPIO_EXTI_IRQHandler(PIN_12)
+  *                       → 清 EXTI 挂起位 → 调到这里
+  *         不写这个函数，RotaryEncoder_IRQ_Callback() 永远不会被调用，
+  *         g_count 一直是 0 → InputTask 读到的 cnt 不变 → acc 不动（"转旋钮没反应"）。
+  *
+  *         按键（PB1）不受影响，因为它是 InputTask 里轮询读电平的，不靠中断。
+  *         这就是"按下去 OLED 有反应、旋转没反应"的原因。
+  */
+void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
+{
+    if (GPIO_Pin == GPIO_PIN_12)
+        RotaryEncoder_IRQ_Callback();
+}
+
 void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
 {
     volatile uint32_t i;
@@ -562,19 +594,26 @@ static void ReportTask(void *argument)
             }
         }
 
-        /* ---- 3-C 阶段：这里【不要】刷 OLED，原因见本节末尾"为什么本阶段不刷 OLED" ---- */
-        /* 3-D 上了互斥量之后，把下面这段的 #if 0 改成 #if 1 即可恢复 */
- xSemaphoreTake(g_i2cMutex, portMAX_DELAY);
+        /* ---- 刷 OLED：全程在 I2C 互斥量内 ----
+         * ★ 不要调 OLED_ClearLine！
+         *   "W:%4d A:%3d" 是【定宽】格式：W: + 4 位 + " A:" + 3 位 = 永远 12 个字符，
+         *   定宽就意味着新值一定能把旧值完整盖掉，不需要先清。
+         *   先清再写（清→黑一下→写）每 100ms 一次，肉眼看到的就是"屏幕一直在闪"。
+         *   下面两行 L / R 同理：写空格就是擦除。
+         */
+        xSemaphoreTake(g_i2cMutex, portMAX_DELAY);
         {
-            OLED_ClearLine(0, 2);
             snprintf(line, sizeof(line), "W:%4d A:%3d", g_state.wheel, g_state.acc);
             OLED_PrintString(0, 2, line);
 
-            OLED_ClearLine(0, 4);
             OLED_PrintString(0, 4, g_state.left  ? "L" : " ");
             OLED_PrintString(8, 4, g_state.right ? "R" : " ");
         }
- xSemaphoreGive(g_i2cMutex);
+        xSemaphoreGive(g_i2cMutex);
+		printf("B,%d,%d,%d,%d\r\n",
+               g_state.wheel, g_state.acc, g_state.left, g_state.right);
+
+        vTaskDelay(pdMS_TO_TICKS(100));
     }
 }
 static void DownlinkTask(void *argument)

@@ -55,7 +55,9 @@ void Key_Init(void)
     
     GPIO_InitStruct.Pin  = KEY_GPIO_PIN;
     GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
-    GPIO_InitStruct.Pull = GPIO_NOPULL;
+    /* 原厂是 NOPULL：按键一端接 GND，松开时引脚悬空，读到什么是随机的。
+     * 板上如果没有外部上拉，左转向灯会自己乱翻。改成内部上拉，40kΩ 足够。 */
+    GPIO_InitStruct.Pull = GPIO_PULLUP;
     HAL_GPIO_Init(KEY_GPIO_GROUP, &GPIO_InitStruct);
 }
 
