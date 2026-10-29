@@ -4,6 +4,92 @@
 #include <QTableWidgetItem>
 #include <QSqlQuery>
 #include <QSqlError>
+#include <QFile>
+#include <QFileDialog>
+#include <QDateTime>
+#include <QMessageBox>
+
+// ---------------------------------------------------------------------------
+// 4-C：CSV 三个小工具
+// ---------------------------------------------------------------------------
+
+/**
+ * CSV 字段转义（RFC 4180）。
+ *
+ * 什么时候必须加引号：字段里出现 , 或 " 或 回车 或 换行。
+ *   例：备注写成 "左前门, 卡住了" → 不加引号会被逗号劈成两列，整行往后错位。
+ * 加了引号之后，字段内部原本的双引号要翻倍，否则 Excel 会以为引号提前结束。
+ *   例：他说"好" → "他说""好"""
+ *
+ * 我们的数据（时间戳、数字、0/1）其实不会触发转义，
+ * 但这个函数必须写——表结构以后加个"备注"字段，忘了转义就是一堆错行。
+ */
+static QString csvQuote(const QString& s)
+{
+    bool needQuote = false;
+    for (const QChar c : s) {
+        if (c == ',' || c == '"' || c == '\r' || c == '\n') {
+            needQuote = true;
+            break;
+        }
+    }
+    if (!needQuote)
+        return s;
+
+    QString out = s;
+    out.replace("\"", "\"\"");
+    return "\"" + out + "\"";
+}
+
+/** 把一个字段列表拼成一行 CSV（不含行尾换行） */
+static QString csvRow(const QStringList& fields)
+{
+    QStringList quoted;
+    quoted.reserve(fields.size());
+    for (const QString& f : fields)
+        quoted << csvQuote(f);
+    return quoted.join(',');
+}
+
+/**
+ * 表头：中文，给 Excel 里的人看。
+ * 顺序必须和下面 SQL 的 SELECT 列顺序【一一对应】，改一处就要改另一处。
+ */
+static QStringList csvHeaders()
+{
+    return {
+        "序号",            // 0  id
+        "时间",            // 1  time
+        "速度(km/h)",      // 2  speed
+        "油门",            // 3  acc
+        "刹车",            // 4  brake
+        "离合",            // 5  clutch
+        "档位",            // 6  gear
+        "方向盘",          // 7  wheel
+        "左转向灯",        // 8  leftT
+        "右转向灯",        // 9  rightT
+        "刹车灯",          // 10 brakeL
+        "近光灯",          // 11 lowB
+        "远光灯",          // 12 highB
+        "双闪",            // 13 hazard
+        "日行灯",          // 14 drl
+        "前示廓灯",        // 15 frontPos
+        "后示廓灯",        // 16 rearPos
+        "雾灯",            // 17 fog
+        "手刹",            // 18 handbrake
+        "左前门",          // 19 doorFL
+        "右前门",          // 20 doorFR
+        "左后门",          // 21 doorRL
+        "右后门",          // 22 doorRR
+        "左前安全带",      // 23 beltFL
+        "右前安全带",      // 24 beltFR
+        "左后安全带",      // 25 beltRL
+        "右后安全带",      // 26 beltRR
+        "故障标志"         // 27 fault
+    };
+}
+
+// ---------------------------------------------------------------------------
 
 SessionWindow::SessionWindow(QTcpSocket* sock, QWidget *parent)
     : QWidget(parent)
@@ -22,6 +108,13 @@ SessionWindow::SessionWindow(QTcpSocket* sock, QWidget *parent)
             "leftT","rightT","brakeL","lowB","highB"
         });
     ui->tableWidget->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+
+    // 槽名 exportCsv 不带 on_xxx_clicked 前缀，所以 uic 的自动连接抓不到，
+    // 必须自己 connect（写成 on_btn_exportCsv_clicked() 才能自动连）。
+    connect(ui->btn_exportCsv, &QPushButton::clicked,
+            this, &SessionWindow::exportCsv);
+
+    updateCountLabel();
 }
 
 SessionWindow::~SessionWindow()
@@ -48,10 +141,16 @@ void SessionWindow::appendRow(const CarFrame& f, const QString& time)
     ui->tableWidget->setItem(row,11, new QTableWidgetItem(f.highBeam?"1":"0"));
 
     ui->tableWidget->scrollToBottom();
+    updateCountLabel();
 }
 
 void SessionWindow::loadHistory(QSqlDatabase& db)
 {
+    // QSqlDatabase 是值语义：这里保存的是一份"连接句柄的副本"，
+    // 它和 Widget::db 指向同一个 SQLite 连接，不会新开一个，
+    // 也不会因为 Widget 那边析构就先失效（连接由 Qt 的连接表管理）。
+    m_db = db;
+
     QSqlQuery query(db);
     bool ret = query.exec(
         "SELECT time, speed, acc, brake, clutch, gear, wheel,"
@@ -79,4 +178,95 @@ void SessionWindow::loadHistory(QSqlDatabase& db)
         f.highBeam = query.value(11).toInt() != 0;
         appendRow(f, time);
     }
+}
+
+void SessionWindow::updateCountLabel()
+{
+    ui->countLabel->setText(QString("共 %1 条记录").arg(ui->tableWidget->rowCount()));
+}
+
+void SessionWindow::exportCsv()
+{
+    if (!m_db.isOpen()) {
+        QMessageBox::warning(this, "导出失败", "数据库连接不可用，无法导出。");
+        return;
+    }
+
+    // 默认文件名带时间戳，避免第二次导出直接覆盖上一次的文件
+    const QString defName =
+        QString("car_data_%1.csv")
+            .arg(QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss"));
+
+    QString path = QFileDialog::getSaveFileName(
+        this, "导出 CSV", defName, "CSV 文件 (*.csv)");
+    if (path.isEmpty())          // 用户点了取消
+        return;
+    if (!path.endsWith(".csv", Qt::CaseInsensitive))
+        path += ".csv";          // 用户自己删掉了后缀就补回来
+
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        QMessageBox::warning(this, "导出失败",
+                             "无法写入文件：\n" + file.errorString());
+        return;
+    }
+
+    // ---- ① UTF-8 BOM ----
+    // 不加这三字节，Excel 会按系统本地编码(GBK)去解 UTF-8 字节，
+    // 中文表头直接变乱码"鏃堕棿"这种。BOM 就是告诉 Excel"我是 UTF-8"。
+    // 注意必须用 write 写裸字节，别用 QTextStream——QTextStream 默认不写 BOM。
+    file.write("\xEF\xBB\xBF", 3);
+
+    // ---- ② 表头 ----
+    const QStringList head = csvHeaders();
+    file.write(csvRow(head).toUtf8());
+    file.write("\r\n");          // ③ CRLF 换行
+
+    // ---- ④ 数据：全量 26 个状态字段 + id + time = 28 列 ----
+    // 表格里只显示了 12 列（实时监视用，28 列横着摆看不清），
+    // 但导出要的是完整行车数据，所以这里按数据库的实际列全给。
+    QSqlQuery q(m_db);
+    const QString sql =
+        "SELECT id, time, speed, acc, brake, clutch, gear, wheel,"
+        "       leftT, rightT, brakeL, lowB, highB,"
+        "       hazard, drl, frontPos, rearPos, fog, handbrake,"
+        "       doorFL, doorFR, doorRL, doorRR,"
+        "       beltFL, beltFR, beltRL, beltRR, fault "
+        "FROM `car_data` ORDER BY id ASC;";
+
+    if (!q.exec(sql)) {
+        file.close();
+        QMessageBox::warning(this, "导出失败",
+                             "查询数据库失败：\n" + q.lastError().text());
+        return;
+    }
+
+    int count = 0;
+    while (q.next()) {
+        QStringList row;
+        row.reserve(head.size());
+        for (int i = 0; i < head.size(); ++i) {
+            // speed 是 REAL，直接 toString() 会带一堆小数尾巴（如 12.5000），
+            // 固定按 1 位小数输出，和表格里看到的一致。
+            if (i == 2)
+                row << QString::number(q.value(i).toDouble(), 'f', 1);
+            else
+                row << q.value(i).toString();
+        }
+        file.write(csvRow(row).toUtf8());
+        file.write("\r\n");
+        ++count;
+    }
+
+    file.close();
+
+    if (file.error() != QFileDevice::NoError) {
+        QMessageBox::warning(this, "导出失败",
+                             "写入过程中出错：\n" + file.errorString());
+        return;
+    }
+
+    QMessageBox::information(
+        this, "导出完成",
+        QString("已导出 %1 条记录（28 列）到：\n%2").arg(count).arg(path));
 }
