@@ -576,11 +576,11 @@ static void ReportTask(void *argument)
         {
             if (!baseSet)
             {
-                angle0  = mdata.angle_x;
+                angle0  = mdata.angle;
                 baseSet = 1;
             }
 
-            int rel = mdata.angle_x - angle0;   /* 相对平放基准的倾角 */
+            int rel = mdata.angle - angle0;     /* 相对平放基准的倾角 */
 
             if (rel > -8 && rel < 8)            /* 8° 死区：轻微晃动不归零抖动 */
             {

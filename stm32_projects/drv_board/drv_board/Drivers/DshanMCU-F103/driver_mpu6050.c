@@ -268,16 +268,33 @@ void MPU6050_ParseData(int16_t AccX, int16_t AccY, int16_t AccZ, int16_t GyroX, 
 {
 	if (result)
 	{
-		/* ★ 夹紧到 acos 的定义域 [-1, 1]。
+		/* ★ 用 Y 轴算倾角，不是 X 轴（原厂用的 X，实测不对）。
 		 *
-		 * 原厂写法直接 acos((AccX - 64)/16384.0)。AccX 满量程是 ±16384，
-		 * 加上零偏 -64 之后 ratio 可能变成 ±1.004 —— 超出定义域，acos 返回 NaN。
-		 * 把 NaN 强转成 int32_t 是【未定义行为】，实测会得到 0 或 INT_MIN，
-		 * 现象是"倾到某个角度，数值突然跳成乱码/变成 0"。 */
-		double ratio = ((double)AccX + MPU6050_X_ACCEL_OFFSET) / 16384.0;
+		 * 实测数据（板子倾斜约 30° 时）：
+		 *     X = -1120   Y = 8172   Z = 14164    模长 ≈ 16389 ≈ 1g  ✅ 量程正确
+		 *     aX = 94°    aY = 60°   ← 平放都是 90°
+		 * 也就是：这块板子倾起来，重力主要从 Z 转到 Y，X 几乎不动（只偏 4°）。
+		 *
+		 * 用 X 的后果：角度只能在 86°~94° 之间晃，±4° 摆幅，
+		 * 正好被 ReportTask 的 ±8° 死区整个吃掉 → wheel 恒为 0 → "陀螺仪没反应"。
+		 *
+		 * 另外 acos(sinθ) = 90° - θ，所以按这种做法算出的角度对倾角是【严格线性】的，
+		 * rel 就是倾角本身（带符号），后面 ×4 映射到方向盘不会失真。
+		 */
+		#define MPU6050_USE_Y_AXIS   1      /* 换模块朝向就改成 0，退回按 X 轴算 */
+
+		#if MPU6050_USE_Y_AXIS
+			double ratio = ((double)AccY + MPU6050_Y_ACCEL_OFFSET) / 16384.0;
+		#else
+			double ratio = ((double)AccX + MPU6050_X_ACCEL_OFFSET) / 16384.0;
+		#endif
+
+		/* acos 的定义域是 [-1, 1]。加零偏后 ratio 可能到 ±1.004，超出就返回 NaN，
+		 * 把 NaN 强转成 int32_t 是未定义行为，角度会跳成 0 或 INT_MIN。先夹紧。 */
 		if (ratio >  1.0) ratio =  1.0;
 		if (ratio < -1.0) ratio = -1.0;
-		result->angle_x = (int32_t)(acos(ratio) * 57.29577);
+
+		result->angle = (int32_t)(acos(ratio) * 57.29577);
 	}
 }
 
@@ -352,10 +369,12 @@ void MPU6050_Task(void *params)
 				if (rx < -1.0) rx = -1.0;
 				if (ry >  1.0) ry =  1.0;
 				if (ry < -1.0) ry = -1.0;
-				printf("[MPU] X=%6d Y=%6d Z=%6d  aX=%3d aY=%3d\r\n",
+				/* ang 就是真正送进队列、被 ReportTask 拿去算 wheel 的那个角度 */
+				printf("[MPU] X=%6d Y=%6d Z=%6d  aX=%3d aY=%3d ang=%3d\r\n",
 				       AccX, AccY, AccZ,
 				       (int)(acos(rx) * 57.29577),
-				       (int)(acos(ry) * 57.29577));
+				       (int)(acos(ry) * 57.29577),
+				       (int)result.angle);
 			}
 		}
 		else
