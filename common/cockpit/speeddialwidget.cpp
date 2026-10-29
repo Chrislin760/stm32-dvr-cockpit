@@ -1,10 +1,9 @@
 #include "speeddialwidget.h"
 
-#include <QFontMetrics>
+#include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
 #include <QRadialGradient>
-#include <QLinearGradient>
 #include <QtMath>
 
 SpeedDialWidget::SpeedDialWidget(QWidget *parent)
@@ -99,31 +98,15 @@ void SpeedDialWidget::paintEvent(QPaintEvent *)
     p.setBrush(hub);
     p.drawEllipse(c, r * 0.115, r * 0.115);
 
-    // ---------- 4. 中央红色数字 ----------
-    const QString txt = QString::number(qRound(m_speed));
-
-    QFont f = font();
-    f.setFamily(QStringLiteral("Consolas"));
-    f.setBold(true);
-    f.setPixelSize(qMax(18, int(r * 0.40)));
-    p.setFont(f);
-
-    QRectF numRect(c.x() - r * 0.62, c.y() - r * 0.30, r * 1.24, r * 0.52);
-
-    // 外发光：同一段文字用半透明红色多画两遍，比 QGraphicsDropShadowEffect 便宜
-    p.setPen(QColor(0xE5, 0x35, 0x2B, 60));
-    p.drawText(numRect.adjusted(-2, -2, 2, 2), Qt::AlignCenter, txt);
-    p.setPen(QColor(0xE5, 0x35, 0x2B, 110));
-    p.drawText(numRect.adjusted(-1, -1, 1, 1), Qt::AlignCenter, txt);
-    p.setPen(QColor(0xFF, 0x3A, 0x2A));
-    p.drawText(numRect, Qt::AlignCenter, txt);
-
-    f.setBold(false);
-    f.setPixelSize(qMax(9, int(r * 0.115)));
-    p.setFont(f);
-    p.setPen(QColor(0xB9, 0xBC, 0xC2));
-    p.drawText(QRectF(c.x() - r * 0.62, c.y() + r * 0.20, r * 1.24, r * 0.20),
-               Qt::AlignCenter, QStringLiteral("km/h"));
+    // ---------- 4. 中央读数：不画 ----------
+    // 底图 speed_dial.jpg 自带 "km/h" 和 AMG 标，指针负责"指示"，
+    // 精确到小数点后一位的数字由表盘下方那行文字（ui->speedLabel）给。
+    //
+    // 原来这里画了一个 r*0.40 的大红数字 + 一行代码画的 "km/h"，两个问题：
+    //   · 大数字把整个表盘的视觉重心抢走了，指针反而成了配角；
+    //   · 那行 "km/h" 和底图自带的 "km/h" 上下叠着，表盘上出现两个 km/h。
+    // 所以这一整段删掉，只留：底图 + 指针 + 中央轮毂。
+    // （要恢复的话看 git 历史，这段是纯绘制代码，删了不影响任何数据流。）
 }
 
 void SpeedDialWidget::drawFallback(QPainter &p, qreal r)

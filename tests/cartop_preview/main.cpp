@@ -12,6 +12,7 @@
 #include <QWidget>
 
 #include "cartopwidget.h"
+#include "speeddialwidget.h"
 
 // ---- normalizeCarLights 自检 ----
 // 规则都是"输入一组开关 → 输出一组开关"，所以直接对拍即可。
@@ -129,5 +130,31 @@ int main(int argc, char **argv)
     root->show();
     app.processEvents();
     root->grab().save(QStringLiteral("cartop_preview.png"));
+
+    // ---- 速度表：确认去掉中央读数之后的样子 ----
+    auto *dialRoot = new QWidget;
+    dialRoot->setStyleSheet("background:#131417;");
+    auto *dg = new QGridLayout(dialRoot);
+    dg->setSpacing(6);
+    int col = 0;
+    for (double v : {0.0, 60.0, 142.0, 240.0})
+    {
+        auto *box = new QWidget;
+        auto *v2 = new QVBoxLayout(box);
+        auto *d = new SpeedDialWidget;
+        d->setMinimumSize(300, 300);
+        d->setSpeed(v);
+        v2->addWidget(d, 1);
+        auto *lb = new QLabel(QString::number(v, 'f', 1) + " km/h");
+        lb->setAlignment(Qt::AlignCenter);
+        lb->setStyleSheet("color:#E5352B;font-size:13px;font-weight:600;");
+        v2->addWidget(lb);
+        dg->addWidget(box, 0, col++);
+    }
+    dialRoot->resize(1320, 360);
+    dialRoot->show();
+    app.processEvents();
+    dialRoot->grab().save(QStringLiteral("dial_preview.png"));
+
     return 0;
 }
