@@ -1,7 +1,59 @@
 #include "widget.h"
 #include "ui_widget.h"
 #include <QDateTime>
+#include <QFile>
+#include <QIcon>
 #include <QMessageBox>
+#include <QPainter>
+#include <QRadialGradient>
+#include <QPixmap>
+
+/* ---------------------------------------------------------------
+ *  UI 素材 / 主题相关的两个小工具
+ * --------------------------------------------------------------- */
+
+// 从 common/resources.qrc 里把暗黑主题读到本窗口。
+// 注意 devicePixelRatio 不用管，Qt 自己会缩放。
+static void applyTheme(QWidget *w)
+{
+    QFile f(QStringLiteral(":/theme.qss"));
+    if (f.open(QIODevice::ReadOnly))
+        w->setStyleSheet(QString::fromUtf8(f.readAll()));
+}
+
+// 按百分比裁图 —— pedal.jpg 是一张 3 个踏板并排的图，
+// 靠这个函数把左/中/右各切一块出来当三个踏板的"照片"。
+static QPixmap cropFrac(const QPixmap &src, qreal x0, qreal x1, qreal y0, qreal y1)
+{
+    if (src.isNull())
+        return QPixmap();
+    const qreal w = src.width();
+    const qreal h = src.height();
+    const QRect r(int(x0 * w), int(y0 * h),
+                  int((x1 - x0) * w), int((y1 - y0) * h));
+    return src.copy(r);
+}
+
+// 把图片边缘做成径向淡出，融进面板背景。
+// 车身俯视图四周本来就是深灰底，直接贴上去会在面板上露出一块方底，
+// 用 DestinationIn + 径向渐变把外圈 alpha 打掉就看不出来了。
+static QPixmap fadeEdges(const QPixmap &src, qreal solidRatio = 0.68)
+{
+    if (src.isNull())
+        return QPixmap();
+    // jpg 没有 alpha 通道，先转成带 alpha 的格式，DestinationIn 才有地方写透明度
+    QImage img = src.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    QPainter p(&img);
+    p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+    QRadialGradient g(img.width() / 2.0, img.height() / 2.0,
+                      qMax(img.width(), img.height()) * 0.5);
+    g.setColorAt(0.0,        QColor(0, 0, 0, 255));
+    g.setColorAt(solidRatio, QColor(0, 0, 0, 255));
+    g.setColorAt(1.0,        QColor(0, 0, 0, 0));
+    p.fillRect(img.rect(), g);
+    p.end();
+    return QPixmap::fromImage(img);
+}
 
 Widget::Widget(QWidget *parent)
     : QWidget(parent)
@@ -9,6 +61,9 @@ Widget::Widget(QWidget *parent)
 {
     ui->setupUi(this);
     setWindowTitle("DVRTestTool 车辆模拟器");
+    applyTheme(this);
+    setFocus();                       // 别让焦点落在串口下拉框上（会出现一圈红框，像报错）
+
     socket=new QTcpSocket(this);
     sendTimer=new QTimer(this);
     sendTimer->setInterval(100);
@@ -20,6 +75,45 @@ Widget::Widget(QWidget *parent)
     ui->accSlider->setRange(0,100);
     ui->brakeSlider->setRange(0,100);
     ui->clutchSlider->setRange(0,100);
+
+    /* ---------- 4-A 皮肤：素材装配 ---------- */
+
+    // 图标（资源里是 jpg，能当运行时窗口图标用；.exe 文件图标另说）
+    setWindowIcon(QIcon(QStringLiteral(":/images/app_icon.jpg")));
+
+    // 三个踏板的照片：从 pedal.jpg 里切
+    const QPixmap pedalSrc(QStringLiteral(":/images/pedal.jpg"));
+    const int pedalH = 100;
+    if (!pedalSrc.isNull())
+    {
+        ui->pedalClutch->setPixmap(cropFrac(pedalSrc, 0.030, 0.310, 0.190, 0.740)
+                                   .scaledToHeight(pedalH, Qt::SmoothTransformation));
+        ui->pedalBrake->setPixmap(cropFrac(pedalSrc, 0.330, 0.660, 0.330, 0.630)
+                                  .scaledToHeight(pedalH, Qt::SmoothTransformation));
+        ui->pedalAcc->setPixmap(cropFrac(pedalSrc, 0.680, 0.920, 0.190, 0.740)
+                                .scaledToHeight(pedalH, Qt::SmoothTransformation));
+    }
+
+    // 车身俯视监控图（原图四周留白很多，先裁紧再放大，边缘做淡出融进面板）
+    const QPixmap carSrc(QStringLiteral(":/images/car_top.jpg"));
+    if (!carSrc.isNull())
+        ui->carTop->setPixmap(fadeEdges(cropFrac(carSrc, 0.15, 0.85, 0.03, 0.97)
+                                        .scaled(300, 300, Qt::KeepAspectRatio,
+                                                Qt::SmoothTransformation)));
+
+    // 7 个挡位 radio 是隐藏的（只用来让 readState() 读 isChecked()），
+    // 把它们绑到挡位底板上，用户点底板 = 点 radio
+    ui->gearRadiosHost->hide();
+    ui->gearPlate->bindRadio(ui->gearN, 0);
+    ui->gearPlate->bindRadio(ui->gear1, 1);
+    ui->gearPlate->bindRadio(ui->gear2, 2);
+    ui->gearPlate->bindRadio(ui->gear3, 3);
+    ui->gearPlate->bindRadio(ui->gear4, 4);
+    ui->gearPlate->bindRadio(ui->gear5, 5);
+    ui->gearPlate->bindRadio(ui->gearR, 6);
+    ui->gearPlate->setActive(0);
+
+    /* ---------- 串口 ---------- */
 
     board = new BoardLink(this);
     connect(board, &BoardLink::boardStateReady,
@@ -109,8 +203,15 @@ void Widget::sendFrame()
     if (board && board->isOpen())
         board->sendDownlink(f);
     socket->write(serializeFrame(f));
-    ui->speedLabel->setText(QString::number(f.speed,'f',1));
-   ui->timeLabel->setText(QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss"));
+
+    /* ---------- 4-A 皮肤：把这一帧的数据喂给三个可视化控件 ---------- */
+    ui->speedLabel->setText(QString("%1 km/h").arg(f.speed, 0, 'f', 1));
+    ui->speedDial->setSpeed(f.speed);
+    ui->steerWheel->setAngle(f.wheel);
+    ui->wheelAngleLabel->setText(QString("方向盘转角: %1°").arg(f.wheel));
+    ui->gearPlate->setActive(f.gear);
+
+    ui->timeLabel->setText(QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss"));
 }
 void Widget::on_leftBtn_clicked()
 {

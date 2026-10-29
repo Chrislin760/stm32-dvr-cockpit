@@ -6,21 +6,31 @@ CONFIG += c++17
 # In order to do so, uncomment the following line.
 #DEFINES += QT_DISABLE_DEPRECATED_BEFORE=0x060000    # disables all the APIs deprecated before Qt 6.0.0
 
+# 座舱可视化控件（方向盘 / 速度表 / 挡位底板），跟 GameClient 共用一份
+COCKPIT = $$PWD/../common/cockpit
+
 SOURCES += \
     boardlink.cpp \
     main.cpp \
-    widget.cpp
+    widget.cpp \
+    $$COCKPIT/steerwheelwidget.cpp \
+    $$COCKPIT/speeddialwidget.cpp \
+    $$COCKPIT/gearplatewidget.cpp
 
 HEADERS += \
     boardlink.h \
     widget.h \
-    ../common/protocol.h
+    ../common/protocol.h \
+    $$COCKPIT/steerwheelwidget.h \
+    $$COCKPIT/speeddialwidget.h \
+    $$COCKPIT/gearplatewidget.h
 
 FORMS += \
     widget.ui
 
 # 公共协议头放在 ../common，三个工程共用同一份
 INCLUDEPATH += $$PWD/../common
+INCLUDEPATH += $$COCKPIT
 
 # 公共资源（图片 + 主题）也放 ../common，一份两用
 RESOURCES += $$PWD/../common/resources.qrc
