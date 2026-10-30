@@ -2,6 +2,8 @@
 #include "ui_loginwidget.h"
 #include "dashwindow.h"
 #include "protocol.h"
+#include "themehelper.h"
+#include <QIcon>
 #include <QMessageBox>
 
 LoginWidget::LoginWidget(QWidget *parent)
@@ -9,7 +11,9 @@ LoginWidget::LoginWidget(QWidget *parent)
     , ui(new Ui::LoginWidget)
 {
     ui->setupUi(this);
-    setWindowTitle("GameClient 登录");
+    applyTheme(this);   // 跟另外两个程序统一暗黑主题
+    setWindowTitle(QStringLiteral("GameClient 登录"));
+    setWindowIcon(QIcon(QStringLiteral(":/images/app_icon.jpg")));
     socket = new QTcpSocket(this);
     ui->ipEdit->setText("127.0.0.1");
     ui->portEdit->setText(QString::number(GAME_PORT));

@@ -6,246 +6,269 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>532</width>
-    <height>384</height>
+    <width>920</width>
+    <height>560</height>
    </rect>
   </property>
-  <property name="windowTitle">
-   <string>Form</string>
+  <property name="minimumSize">
+   <size>
+    <width>880</width>
+    <height>540</height>
+   </size>
   </property>
-  <widget class="QLabel" name="speedLabel">
-   <property name="geometry">
-    <rect>
-     <x>50</x>
-     <y>80</y>
-     <width>40</width>
-     <height>12</height>
-    </rect>
+  <property name="windowTitle">
+   <string>行车记录仪仪表盘</string>
+  </property>
+  <layout class="QVBoxLayout" name="rootLayout">
+   <property name="spacing">
+    <number>10</number>
    </property>
-   <property name="text">
-    <string>0.0</string>
+   <property name="leftMargin">
+    <number>14</number>
    </property>
-  </widget>
-  <widget class="QLabel" name="wheelLabel">
-   <property name="geometry">
-    <rect>
-     <x>40</x>
-     <y>110</y>
-     <width>61</width>
-     <height>16</height>
-    </rect>
+   <property name="topMargin">
+    <number>10</number>
    </property>
-   <property name="text">
-    <string>方向盘角度: 0°</string>
+   <property name="rightMargin">
+    <number>14</number>
    </property>
-  </widget>
-  <widget class="QSlider" name="accSlider">
-   <property name="enabled">
-    <bool>false</bool>
+   <property name="bottomMargin">
+    <number>10</number>
    </property>
-   <property name="geometry">
-    <rect>
-     <x>280</x>
-     <y>40</y>
-     <width>16</width>
-     <height>160</height>
-    </rect>
-   </property>
-   <property name="orientation">
-    <enum>Qt::Orientation::Vertical</enum>
-   </property>
-  </widget>
-  <widget class="QSlider" name="brakeSlider">
-   <property name="enabled">
-    <bool>false</bool>
-   </property>
-   <property name="geometry">
-    <rect>
-     <x>250</x>
-     <y>40</y>
-     <width>16</width>
-     <height>160</height>
-    </rect>
-   </property>
-   <property name="orientation">
-    <enum>Qt::Orientation::Vertical</enum>
-   </property>
-  </widget>
-  <widget class="QSlider" name="clutchSlider">
-   <property name="enabled">
-    <bool>false</bool>
-   </property>
-   <property name="geometry">
-    <rect>
-     <x>220</x>
-     <y>40</y>
-     <width>16</width>
-     <height>160</height>
-    </rect>
-   </property>
-   <property name="orientation">
-    <enum>Qt::Orientation::Vertical</enum>
-   </property>
-  </widget>
-  <widget class="QRadioButton" name="gear1">
-   <property name="geometry">
-    <rect>
-     <x>110</x>
-     <y>160</y>
-     <width>72</width>
-     <height>17</height>
-    </rect>
-   </property>
-   <property name="text">
-    <string>档位1</string>
-   </property>
-  </widget>
-  <widget class="QRadioButton" name="gear2">
-   <property name="geometry">
-    <rect>
-     <x>110</x>
-     <y>180</y>
-     <width>72</width>
-     <height>17</height>
-    </rect>
-   </property>
-   <property name="text">
-    <string>档位2</string>
-   </property>
-  </widget>
-  <widget class="QRadioButton" name="gear3">
-   <property name="geometry">
-    <rect>
-     <x>110</x>
-     <y>200</y>
-     <width>72</width>
-     <height>17</height>
-    </rect>
-   </property>
-   <property name="text">
-    <string>档位3</string>
-   </property>
-  </widget>
-  <widget class="QRadioButton" name="gear4">
-   <property name="geometry">
-    <rect>
-     <x>110</x>
-     <y>220</y>
-     <width>72</width>
-     <height>17</height>
-    </rect>
-   </property>
-   <property name="text">
-    <string>档位4</string>
-   </property>
-  </widget>
-  <widget class="QRadioButton" name="gear5">
-   <property name="geometry">
-    <rect>
-     <x>110</x>
-     <y>240</y>
-     <width>72</width>
-     <height>17</height>
-    </rect>
-   </property>
-   <property name="text">
-    <string>档位5</string>
-   </property>
-  </widget>
-  <widget class="QRadioButton" name="gearR">
-   <property name="geometry">
-    <rect>
-     <x>110</x>
-     <y>260</y>
-     <width>72</width>
-     <height>17</height>
-    </rect>
-   </property>
-   <property name="text">
-    <string>倒挡</string>
-   </property>
-  </widget>
-  <widget class="QCheckBox" name="leftTurnCheck">
-   <property name="enabled">
-    <bool>false</bool>
-   </property>
-   <property name="geometry">
-    <rect>
-     <x>220</x>
-     <y>250</y>
-     <width>60</width>
-     <height>17</height>
-    </rect>
-   </property>
-   <property name="text">
-    <string>左转向</string>
-   </property>
-  </widget>
-  <widget class="QCheckBox" name="rightTurnCheck">
-   <property name="enabled">
-    <bool>false</bool>
-   </property>
-   <property name="geometry">
-    <rect>
-     <x>220</x>
-     <y>270</y>
-     <width>60</width>
-     <height>17</height>
-    </rect>
-   </property>
-   <property name="text">
-    <string>右转向</string>
-   </property>
-  </widget>
-  <widget class="QCheckBox" name="brakeLightCheck">
-   <property name="enabled">
-    <bool>false</bool>
-   </property>
-   <property name="geometry">
-    <rect>
-     <x>220</x>
-     <y>290</y>
-     <width>60</width>
-     <height>17</height>
-    </rect>
-   </property>
-   <property name="text">
-    <string>刹车灯</string>
-   </property>
-  </widget>
-  <widget class="QCheckBox" name="lowBeamCheck">
-   <property name="enabled">
-    <bool>false</bool>
-   </property>
-   <property name="geometry">
-    <rect>
-     <x>220</x>
-     <y>310</y>
-     <width>60</width>
-     <height>17</height>
-    </rect>
-   </property>
-   <property name="text">
-    <string>近光</string>
-   </property>
-  </widget>
-  <widget class="QCheckBox" name="highBeamCheck">
-   <property name="enabled">
-    <bool>false</bool>
-   </property>
-   <property name="geometry">
-    <rect>
-     <x>220</x>
-     <y>330</y>
-     <width>60</width>
-     <height>17</height>
-    </rect>
-   </property>
-   <property name="text">
-    <string>远光</string>
-   </property>
-  </widget>
+   <item>
+    <layout class="QHBoxLayout" name="titleRow">
+     <property name="spacing">
+      <number>12</number>
+     </property>
+     <item>
+      <widget class="QLabel" name="titleLabel">
+       <property name="text">
+        <string>行车记录仪仪表盘</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLabel" name="subtitleLabel">
+       <property name="text">
+        <string>DASH · READ-ONLY</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="titleSpacer">
+       <property name="orientation">
+        <enum>Qt::Horizontal</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>40</width>
+         <height>10</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QLabel" name="speedLabel">
+       <property name="text">
+        <string>0.0 km/h</string>
+       </property>
+       <property name="alignment">
+        <set>Qt::AlignRight|Qt::AlignVCenter</set>
+       </property>
+       <property name="styleSheet">
+        <string notr="true">color:#FF3A2A; font-size:26px; font-weight:700; font-family:Consolas,Monospace;</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="Line" name="hline1">
+     <property name="orientation">
+      <enum>Qt::Horizontal</enum>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="bodyLayout">
+     <property name="spacing">
+      <number>18</number>
+     </property>
+     <item>
+      <layout class="QVBoxLayout" name="leftCol">
+       <property name="spacing">
+        <number>10</number>
+       </property>
+       <item>
+        <widget class="SpeedDialWidget" name="speedDial" native="true">
+         <property name="minimumSize">
+          <size>
+           <width>240</width>
+           <height>240</height>
+          </size>
+         </property>
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="GearPlateWidget" name="gearPlate" native="true">
+         <property name="minimumSize">
+          <size>
+           <width>220</width>
+           <height>120</height>
+          </size>
+         </property>
+         <property name="maximumSize">
+          <size>
+           <width>300</width>
+           <height>140</height>
+          </size>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <spacer name="leftColSpacer">
+         <property name="orientation">
+          <enum>Qt::Vertical</enum>
+         </property>
+         <property name="sizeHint" stdset="0">
+          <size>
+           <width>20</width>
+           <height>20</height>
+          </size>
+         </property>
+        </spacer>
+       </item>
+      </layout>
+     </item>
+     <item>
+      <layout class="QVBoxLayout" name="midCol">
+       <property name="spacing">
+        <number>6</number>
+       </property>
+       <item>
+        <widget class="QLabel" name="bodyTitleLabel">
+         <property name="text">
+          <string>车身状态</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="CarTopWidget" name="carTop" native="true">
+         <property name="minimumSize">
+          <size>
+           <width>300</width>
+           <height>380</height>
+          </size>
+         </property>
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+           <horstretch>1</horstretch>
+           <verstretch>1</verstretch>
+          </sizepolicy>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </item>
+     <item>
+      <layout class="QVBoxLayout" name="rightCol">
+       <property name="spacing">
+        <number>10</number>
+       </property>
+       <item>
+        <widget class="SteerWheelWidget" name="steerWheel" native="true">
+         <property name="minimumSize">
+          <size>
+           <width>240</width>
+           <height>240</height>
+          </size>
+         </property>
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="wheelLabel">
+         <property name="text">
+          <string>方向盘 0°</string>
+         </property>
+         <property name="alignment">
+          <set>Qt::AlignCenter</set>
+         </property>
+         <property name="styleSheet">
+          <string notr="true">color:#FF3A2A; font-size:15px; font-weight:600; font-family:Consolas,Monospace;</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <spacer name="rightColSpacer">
+         <property name="orientation">
+          <enum>Qt::Vertical</enum>
+         </property>
+         <property name="sizeHint" stdset="0">
+          <size>
+           <width>20</width>
+           <height>20</height>
+          </size>
+         </property>
+        </spacer>
+       </item>
+      </layout>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="Line" name="hline2">
+     <property name="orientation">
+      <enum>Qt::Horizontal</enum>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="hintLabel">
+     <property name="text">
+      <string>只读显示端 · 数据来自服务器转发，不可操作</string>
+     </property>
+    </widget>
+   </item>
+  </layout>
  </widget>
+ <customwidgets>
+  <customwidget>
+   <class>SpeedDialWidget</class>
+   <extends>QWidget</extends>
+   <header>speeddialwidget.h</header>
+   <container>0</container>
+  </customwidget>
+  <customwidget>
+   <class>GearPlateWidget</class>
+   <extends>QWidget</extends>
+   <header>gearplatewidget.h</header>
+   <container>0</container>
+  </customwidget>
+  <customwidget>
+   <class>CarTopWidget</class>
+   <extends>QWidget</extends>
+   <header>cartopwidget.h</header>
+   <container>0</container>
+  </customwidget>
+  <customwidget>
+   <class>SteerWheelWidget</class>
+   <extends>QWidget</extends>
+   <header>steerwheelwidget.h</header>
+   <container>0</container>
+  </customwidget>
+ </customwidgets>
  <resources/>
  <connections/>
 </ui>

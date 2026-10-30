@@ -9,19 +9,30 @@ CONFIG += c++17
 SOURCES += \
     dashwindow.cpp \
     loginwidget.cpp \
-    main.cpp
+    main.cpp \
+    ../common/cockpit/cartopwidget.cpp \
+    ../common/cockpit/cockpitdial.cpp \
+    ../common/cockpit/gearplatewidget.cpp \
+    ../common/cockpit/speeddialwidget.cpp \
+    ../common/cockpit/steerwheelwidget.cpp
 
 HEADERS += \
     dashwindow.h \
     loginwidget.h \
-    ../common/protocol.h
+    ../common/protocol.h \
+    ../common/themehelper.h \
+    ../common/cockpit/cartopwidget.h \
+    ../common/cockpit/cockpitdial.h \
+    ../common/cockpit/gearplatewidget.h \
+    ../common/cockpit/speeddialwidget.h \
+    ../common/cockpit/steerwheelwidget.h
 
 FORMS += \
     dashwindow.ui \
     loginwidget.ui
 
-# 公共协议头放在 ../common，两个工程共用同一份
-INCLUDEPATH += $$PWD/../common
+# 公共协议头 + 主题助手放在 ../common，座舱控件放在 ../common/cockpit
+INCLUDEPATH += $$PWD/../common $$PWD/../common/cockpit
 
 # 公共资源（图片 + 主题）也放 ../common，一份两用
 RESOURCES += $$PWD/../common/resources.qrc

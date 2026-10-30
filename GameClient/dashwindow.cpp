@@ -1,6 +1,10 @@
 #include "dashwindow.h"
 #include "ui_dashwindow.h"
+
+#include "themehelper.h"
+
 #include <QDebug>
+#include <QIcon>
 
 DashWindow::DashWindow(QTcpSocket* sock, QWidget *parent)
     : QWidget(parent)
@@ -8,7 +12,21 @@ DashWindow::DashWindow(QTcpSocket* sock, QWidget *parent)
     , socket(sock)
 {
     ui->setupUi(this);
-    setWindowTitle("行车记录仪仪表盘");
+
+    // GameClient 之前没套主题，所以窗口是 Windows 毛坯 —— 跟另外两个程序
+    // 完全不像一个项目。这里补上：QSS 是逐窗口生效的，必须自己再套一次。
+    applyTheme(this);
+
+    setWindowTitle(QStringLiteral("行车记录仪仪表盘"));
+    setWindowIcon(QIcon(QStringLiteral(":/images/app_icon.jpg")));
+
+    // 只读：方向盘和挡位牌禁用鼠标输入。
+    // 注意 setEnabled(false) 只挡鼠标事件，paintEvent 照常跑 ——
+    // setAngle()/setActive() 也照常工作，所以画面还是会跟着数据动。
+    // 速度表和车身图本来就没有鼠标交互，不用管。
+    ui->steerWheel->setEnabled(false);
+    ui->gearPlate->setEnabled(false);
+
     connect(socket, &QTcpSocket::readyRead, this, &DashWindow::readyReadSlot);
 }
 
@@ -43,23 +61,40 @@ void DashWindow::readyReadSlot()
 
 void DashWindow::refresh(const CarFrame& f)
 {
-    ui->speedLabel->setText(QString::number(f.speed, 'f', 1));
-    ui->wheelLabel->setText(QString("方向盘角度: %1°").arg(f.wheel));
+    // ---- 数字 + 表盘 + 挡位牌 + 方向盘 ----
+    ui->speedLabel->setText(QString("%1 km/h").arg(f.speed, 0, 'f', 1));
+    ui->speedDial->setSpeed(f.speed);
+    ui->gearPlate->setActive(f.gear);
 
-    ui->accSlider->setValue(f.acc);
-    ui->brakeSlider->setValue(f.brake);
-    ui->clutchSlider->setValue(f.clutch);
+    ui->steerWheel->setAngle(f.wheel);
+    ui->wheelLabel->setText(QString("方向盘 %1°").arg(f.wheel));
 
-    ui->gear1->setChecked(f.gear==1);
-    ui->gear2->setChecked(f.gear==2);
-    ui->gear3->setChecked(f.gear==3);
-    ui->gear4->setChecked(f.gear==4);
-    ui->gear5->setChecked(f.gear==5);
-    ui->gearR->setChecked(f.gear==6);
+    // ---- 车身图：把协议帧映射成 CarLights，再喂给 CarTopWidget ----
+    // 这段跟 DVRTestTool::sendFrame() 里那一块是一模一样的映射，
+    // 因为两边用的是同一个控件 —— 状态包的拼法当然也得一致。
+    CarLights disp;
+    disp.leftTurn  = f.leftTurn;
+    disp.rightTurn = f.rightTurn;
+    disp.hazard    = f.hazard;
+    disp.lowBeam   = f.lowBeam;
+    disp.highBeam  = f.highBeam;
+    disp.drl       = f.drl;
+    disp.frontPos  = f.frontPos;
+    disp.rearPos   = f.rearPos;
+    disp.fog       = f.fogLight;
+    disp.handbrake = f.handbrake;
+    disp.brake     = f.brakeLight;
+    disp.doorFL = f.doorFL;  disp.doorFR = f.doorFR;
+    disp.doorRL = f.doorRL;  disp.doorRR = f.doorRR;
+    disp.beltFL = f.beltFL;  disp.beltFR = f.beltFR;
+    disp.beltRL = f.beltRL;  disp.beltRR = f.beltRR;
+    // 倒车灯是派生量：挂 R 档就亮，协议里不存第二份
+    disp.reverse = (f.gear == 6);
 
-    ui->leftTurnCheck->setChecked(f.leftTurn);
-    ui->rightTurnCheck->setChecked(f.rightTurn);
-    ui->brakeLightCheck->setChecked(f.brakeLight);
-    ui->lowBeamCheck->setChecked(f.lowBeam);
-    ui->highBeamCheck->setChecked(f.highBeam);
+    // 数据源（DVRTestTool）那边发出来之前就已经 normalizeCarLights 过了，
+    // 这里再跑一遍是 defense in depth —— 万一以后接一个老版本/没归一化的源，
+    // 显示端也不会画出"远光亮近光灭"这种车上不存在的组合。
+    normalizeCarLights(disp);
+
+    ui->carTop->setState(disp);
 }
