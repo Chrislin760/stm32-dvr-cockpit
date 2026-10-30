@@ -49,7 +49,8 @@ private:
     void    scanDefaultDir();                // 扫描 D:/Music/*.mp3
     void    refreshListModel();              // data → model 同步显示
 
-    // ---- 按钮槽 ----
+private slots:
+    // ---- 按钮槽（必须声明在 slots: 下，connectSlotsByName 才能自动连）----
     void on_btn_play_clicked();
     void on_btn_pause_clicked();
     void on_btn_stop_clicked();
@@ -71,6 +72,7 @@ private:
     void onPositionChanged(qint64 pos);
     void onDurationChanged(qint64 dur);
 
+private:
     Ui::MusicPlayerDialog *ui;
     QMediaPlayer   *player;
     QAudioOutput   *audio;
