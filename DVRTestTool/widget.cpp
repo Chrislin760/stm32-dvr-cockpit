@@ -532,6 +532,11 @@ void Widget::sendFrame()
         ui->faultBar->setVisible(false);
     }
 
+    // 4-G+：把车速推给音乐窗口做 SDVC（车速越高音量补得越多）。
+    // 只在窗口可见时推，关着就跳过 —— 它自己会在打开时重新同步。
+    if (m_musicDlg && m_musicDlg->isVisible())
+        m_musicDlg->setVehicleSpeed(m_speed);
+
     // 车身状态在独立面板里画。这里喂的是 f（已经被 boardState 覆盖过的"生效值"），
     // 不是复选框的原值 —— 板子在线时灯是板子说了算的，车身图必须跟板子走。
     CarLights disp;
@@ -836,6 +841,9 @@ void Widget::on_btn_openMusic_clicked()
     m_musicDlg->show();
     m_musicDlg->raise();
     m_musicDlg->activateWindow();
+
+    // 立刻同步一次当前车速，不然要等下一个 100ms 帧才开始补偿
+    m_musicDlg->setVehicleSpeed(m_speed);
 }
 
 // ------------------------------------------------------------------

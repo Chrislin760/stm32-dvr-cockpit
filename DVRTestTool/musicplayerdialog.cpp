@@ -8,6 +8,8 @@
 #include <QMessageBox>
 #include <QSignalBlocker>
 #include <QUrl>
+#include <QPainter>
+#include <QPainterPath>
 #include <cstdlib>
 
 // 歌单保存路径：放在 exe 同目录下，跟第 4 课的 setting.dat 一个思路。
@@ -17,6 +19,83 @@
 #define PLAYLIST_FILE "drv_music_playlist.dat"
 // 默认音乐目录：用户把歌放这里，首次启动自动扫描。
 #define DEFAULT_MUSIC_DIR "D:/Music"
+
+// ================================================================
+//  AlbumCover：专辑封面
+// ================================================================
+
+AlbumCover::AlbumCover(QWidget *parent)
+    : QWidget(parent)
+{
+    setMinimumSize(110, 110);
+    setMaximumSize(110, 110);
+}
+
+void AlbumCover::setSongFile(const QString &audioPath)
+{
+    m_pm = QPixmap();
+    if (!audioPath.isEmpty())
+    {
+        const QFileInfo fi(audioPath);
+        const QString base = fi.completeBaseName();   // 不带扩展名
+        const QString dir  = fi.absolutePath();
+        const QStringList exts = {"jpg", "jpeg", "png", "webp", "bmp"};
+
+        // ① 同目录同名图（最优先，用户把图放 mp3 旁边）
+        for (const QString &e : exts) {
+            const QString p = dir + "/" + base + "." + e;
+            if (QFile::exists(p)) { m_pm = QPixmap(p); break; }
+        }
+        // ② covers 子目录（图多时集中放）
+        if (m_pm.isNull()) {
+            for (const QString &e : exts) {
+                const QString p = dir + "/covers/" + base + "." + e;
+                if (QFile::exists(p)) { m_pm = QPixmap(p); break; }
+            }
+        }
+    }
+    update();
+}
+
+void AlbumCover::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+    const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+
+    // 圆角裁剪（在绘制之前建立）
+    QPainterPath clip;
+    clip.addRoundedRect(r, 8, 8);
+    p.setClipPath(clip);
+
+    if (!m_pm.isNull())
+    {
+        // 按短边居中裁成正方形，不拉伸变形
+        const QSize sz = m_pm.size();
+        const int side = qMin(sz.width(), sz.height());
+        const QRect src((sz.width() - side) / 2, (sz.height() - side) / 2, side, side);
+        p.drawPixmap(r.toRect(), m_pm, src);
+    }
+    else
+    {
+        // 兜底：深灰底 + 音符。真实播放器没封面就长这样，不算"假"。
+        p.fillRect(r, QColor(0x1A, 0x1C, 0x20));
+        QFont f = p.font();
+        f.setPointSize(30);
+        p.setFont(f);
+        p.setPen(QColor(0x3E, 0x42, 0x48));
+        p.drawText(r, Qt::AlignCenter, QStringLiteral("♪"));
+    }
+
+    // 外框（裁掉之后画，避免被自己裁掉一半）
+    p.setClipping(false);
+    p.setPen(QPen(QColor(0x33, 0x36, 0x3C), 1));
+    p.setBrush(Qt::NoBrush);
+    p.drawRoundedRect(r, 8, 8);
+}
+
 
 MusicPlayerDialog::MusicPlayerDialog(QWidget *parent)
     : QDialog(parent)
@@ -72,8 +151,9 @@ MusicPlayerDialog::MusicPlayerDialog(QWidget *parent)
         QStringLiteral(" 随机播放 ")
     });
 
-    audio->setVolume(0.8);
     player->setAudioOutput(audio);
+    m_userVolume = 0.80;      // 和 .ui 里滑块默认值一致
+    applyVolume();            // 统一入口：算 SDVC 补偿后设给 audio
 
     // 首次启动：如果有保存的歌单就加载，没有就扫描默认目录
     if (QFile::exists(PLAYLIST_FILE))
@@ -81,6 +161,7 @@ MusicPlayerDialog::MusicPlayerDialog(QWidget *parent)
     else
         scanDefaultDir();
     refreshListModel();
+    updateSongInfo();         // 初始显示占位信息
 
     // 进度条初始不可拖（没加载歌之前不能 seek）
     ui->slider_progress->setEnabled(false);
@@ -118,6 +199,88 @@ void MusicPlayerDialog::refreshListModel()
     for (const QString &path : std::as_const(data))
         display << QFileInfo(path).fileName();
     model->setStringList(display);
+
+    // 增删歌之后总数变了，统计行要跟着刷
+    if (ui->statsLabel) {
+        if (pos < 0 || pos >= data.size())
+            ui->statsLabel->setText(QStringLiteral("歌单共 %1 首").arg(data.size()));
+        else
+            ui->statsLabel->setText(QStringLiteral("第 %1 / %2 首")
+                .arg(pos + 1).arg(data.size()));
+    }
+}
+
+QString MusicPlayerDialog::bitrateStr()
+{
+    // Qt 不直接给码率，用「文件大小 × 8 ÷ 时长」估算。
+    // 对 CBR（固定码率）MP3 很准，VBR 会有几 kbps 误差，够显示用。
+    const qint64 dur = player->duration();
+    if (dur <= 0 || pos < 0 || pos >= data.size())
+        return QStringLiteral("-- kbps");
+    const qint64 bytes = QFileInfo(data[pos]).size();
+    const double kbps = bytes * 8.0 / (dur / 1000.0) / 1000.0;
+    return QString::number(kbps, 'f', 0) + " kbps";
+}
+
+void MusicPlayerDialog::updateSongInfo()
+{
+    if (pos < 0 || pos >= data.size())
+    {
+        ui->albumCover->setSongFile(QString());
+        ui->artistLabel->setText(QStringLiteral("未选择歌曲"));
+        ui->formatLabel->setText(QStringLiteral("双击左侧列表开始播放"));
+        ui->sizeLabel->clear();
+        ui->statsLabel->setText(QStringLiteral("歌单共 %1 首").arg(data.size()));
+        return;
+    }
+
+    const QFileInfo fi(data[pos]);
+    const QString base = fi.completeBaseName();   // 不带扩展名
+
+    // 文件名格式是「歌手 - 歌名」，按 " - " 切开取歌手。
+    // 切不开（比如只有 龙卷风.mp3）就当未知歌手。
+    QString artist = QStringLiteral("未知歌手");
+    const int sep = base.indexOf(QStringLiteral(" - "));
+    if (sep > 0)
+        artist = base.left(sep).trimmed();
+
+    ui->albumCover->setSongFile(data[pos]);
+    ui->artistLabel->setText(artist);
+    ui->formatLabel->setText(QString("%1 · %2")
+        .arg(fi.suffix().toUpper())
+        .arg(bitrateStr()));
+    ui->sizeLabel->setText(QString("%1 MB · %2")
+        .arg(fi.size() / 1024.0 / 1024.0, 0, 'f', 1)
+        .arg(getTimeStr(player->duration())));
+    ui->statsLabel->setText(QStringLiteral("第 %1 / %2 首")
+        .arg(pos + 1).arg(data.size()));
+}
+
+void MusicPlayerDialog::applyVolume()
+{
+    // SDVC（Speed-Sensitive Volume Compensation）：车速越高风噪胎噪越大，
+    // 音量要跟着补。0 km/h → ×1.00，120 km/h → ×1.30，超过 120 按 1.30。
+    const double t = qBound(0.0, m_vehicleSpeed / 120.0, 1.0);
+    const double factor = 1.0 + 0.30 * t;
+    const double effective = qBound(0.0, m_userVolume * factor, 1.0);
+    audio->setVolume(effective);
+
+    // 界面：车速条 + 补偿说明
+    ui->speedBar->setValue(static_cast<int>(qBound(0.0, m_vehicleSpeed, 160.0)));
+    ui->speedLabel->setText(QString("%1 km/h").arg(m_vehicleSpeed, 0, 'f', 0));
+    ui->compLabel->setText(QString("×%1 → %2%")
+        .arg(factor, 0, 'f', 2)
+        .arg(qRound(effective * 100)));
+}
+
+void MusicPlayerDialog::setVehicleSpeed(double kmh)
+{
+    // 节流：主窗口 100ms 推一次，变化不到 1 km/h 就不重算，
+    // 免得每帧都 setVolume + 刷标签。
+    if (m_vehicleSpeed > 0.0 && qAbs(kmh - m_vehicleSpeed) < 1.0)
+        return;
+    m_vehicleSpeed = qMax(0.0, kmh);
+    applyVolume();
 }
 
 void MusicPlayerDialog::scanDefaultDir()
@@ -140,6 +303,7 @@ void MusicPlayerDialog::playSource()
     player->play();
     ui->nowPlayingLabel->setText(QFileInfo(data[pos]).fileName());
     ui->slider_progress->setEnabled(true);
+    updateSongInfo();      // 封面 + 歌手/格式/大小/码率
 }
 
 void MusicPlayerDialog::playNext()
@@ -317,7 +481,9 @@ void MusicPlayerDialog::on_listView_doubleClicked(const QModelIndex &index)
 
 void MusicPlayerDialog::on_slider_volume_valueChanged(int value)
 {
-    audio->setVolume(value / 100.0);
+    // 滑块改的是【基准音量】，实际输出由 applyVolume 乘上 SDVC 补偿后决定。
+    m_userVolume = value / 100.0;
+    applyVolume();
     ui->volumeLabel->setText(QString::number(value) + "%");
     if (m_muted && value > 0) {
         audio->setMuted(false);   // 调音量自动取消静音
@@ -387,6 +553,10 @@ void MusicPlayerDialog::onDurationChanged(qint64 dur)
     ui->slider_progress->setMaximum(static_cast<int>(dur));
     ui->slider_progress->setValue(0);
     ui->timeLabel->setText("00:00 / " + getTimeStr(dur));
+
+    // duration 是异步拿到的（setSource 之后才有效），所以这里要再刷一次
+    // 歌曲信息 —— 否则「大小 · 时长」和码率会停在上一篇的占位值。
+    updateSongInfo();
 }
 
 // ================================================================

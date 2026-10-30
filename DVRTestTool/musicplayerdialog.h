@@ -5,10 +5,35 @@
 #include <QMediaPlayer>
 #include <QAudioOutput>
 #include <QStringListModel>
+#include <QPixmap>
 
 QT_BEGIN_NAMESPACE
 namespace Ui { class MusicPlayerDialog; }
 QT_END_NAMESPACE
+
+/**
+ * 专辑封面（4-G+）
+ *
+ * 不解析 MP3 的 ID3 内嵌封面（那要引 taglib），而是找同名图片文件：
+ *   ① 音频同目录同名：D:/Music/周杰伦 - 七里香.jpg
+ *   ② covers 子目录：  D:/Music/covers/周杰伦 - 七里香.jpg
+ *   ③ 都没有 → 深灰底 + 音符符号（真实播放器没封面就这样）
+ *
+ * 图片按短边居中裁成正方形，不拉伸变形。
+ */
+class AlbumCover : public QWidget
+{
+    Q_OBJECT
+public:
+    explicit AlbumCover(QWidget *parent = nullptr);
+    void setSongFile(const QString &audioPath);   // 传 mp3 路径，自己找同名图
+
+protected:
+    void paintEvent(QPaintEvent *e) override;
+
+private:
+    QPixmap m_pm;
+};
 
 /**
  * 车载音乐播放器（4-G）
@@ -40,6 +65,9 @@ public:
 
     enum PlayMode { LIST_PLAY, LIST_LOOP, SING_LOOP, RAND_PLAY };
 
+    // 4-G+：主窗口每帧推车速过来，用于 SDVC（车速越高音量越大，补偿风噪）。
+    void setVehicleSpeed(double kmh);
+
 private:
     QString getTimeStr(qint64 ms);           // ms → "m:ss" 格式
     void    playSource();                    // 播放 data[pos]
@@ -48,6 +76,9 @@ private:
     void    loadList(const QString &path);   // 从文件加载歌单
     void    scanDefaultDir();                // 扫描 D:/Music/*.mp3
     void    refreshListModel();              // data → model 同步显示
+    void    updateSongInfo();                // 歌手/格式/码率/大小/时长
+    QString bitrateStr();                    // 码率估算（文件大小 / 时长）
+    void    applyVolume();                   // 实际音量 = 基准 × SDVC 补偿
 
 private slots:
     // ---- 按钮槽（必须声明在 slots: 下，connectSlotsByName 才能自动连）----
@@ -80,6 +111,13 @@ private:
     QStringList     data;      // 歌曲文件完整路径
     int             pos = -1;  // 当前播放索引，-1 = 没选
     bool            m_muted = false;
+
+    // ---- 4-G+：音量与 SDVC ----
+    // m_userVolume 是用户在滑块上设的【基准】音量（0~1）。
+    // 实际输出 = m_userVolume × 车速补偿系数（1.00~1.30），封顶 1.0。
+    // 分开存的原因是：滑块只能显示基准值，否则车速一变滑块自己跑，用户拖不动。
+    double          m_userVolume   = 0.80;
+    double          m_vehicleSpeed = 0.0;
 };
 
 #endif // MUSICPLAYERDIALOG_H
