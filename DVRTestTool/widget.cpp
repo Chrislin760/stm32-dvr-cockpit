@@ -219,27 +219,51 @@ void Widget::readState(CarFrame& f)
         L.rightTurn  = boardState.rightTurn;
     }
 
-    // ---- 4-F：刹车踏板速率 → 判急刹 ----
-    // 必须在故障注入【之前】算：故障会把 f.brake 改成 100，那一帧的速率就失真了。
+    // ---- 4-F：刹车踏板速率 → 判急刹 + 方向盘变化率 → 判猛打 ----
+    // 必须在故障注入【之前】算：故障会把 f.brake 改成 100、f.wheel 不变，
+    // 那一帧的速率就失真了。
     // 急刹不是看踏板在哪，是看踏板【变化得多快】—— 滑块"点击跳值"天然是急刹，
     // "拖动"天然是缓踩，10Hz 采样足够分辨。
+    // 猛打同理：看帧间角度差，不看当前角度。一次"猛打"按钮 = 90°/帧。
     {
         const double dt = sendTimer->interval() / 1000.0;
         m_brakeRate  = (f.brake - m_brakePrev) / qMax(dt, 0.001);
         m_brakePrev  = f.brake;
         m_panicBrake = (m_brakeRate > 120.0 && f.brake > 70);
+
+        const int wheelDelta = qAbs(f.wheel - m_wheelPrev);
+        m_wheelPrev  = f.wheel;
+        m_hardSteer  = (wheelDelta > 60);
     }
 
-    // ---- 4-F：手刹高速事故 ----
-    // 真车高速拉手刹 = 后轮抱死 = 甩尾失控。我们模型没有横向动力学，
-    // 没法真画甩尾，但可以复用故障注入：速度 > 40 拉手刹 → 直接进故障态，
-    // 3 秒内双闪 + 刹车到底 + fault，模拟"失控后救车"。
-    // 只在非故障态触发，避免递归（onVehicleFaultRequested 会 sendFrame，
-    // 而我们正在 readState 里，不能重入）。
-    if (L.handbrake && m_speed > 40.0 && !m_faultActive)
+    // ---- 4-F：事故触发（三种，共用 m_faultActive + 3s 恢复）----
+    // ① 手刹高速：> 40 km/h 拉手刹 → 后轮抱死甩尾
+    // ② 低附着路面高速急刹：μ<0.6 + >60 km/h + 急刹 → 轮胎抱死失控
+    // ③ 低附着路面高速猛打：μ<0.6 + >60 km/h + 猛打 → 甩尾失控
+    //
+    // 真车在湿滑/冰雪路面上，轮胎侧向抓地力和纵向抓地力一起下降，
+    // 高速时急刹（纵向力突变）或猛打（侧向力突变）都会突破轮胎极限。
+    // 我们没有横向动力学模型画不出甩尾轨迹，但可以复用故障态：
+    // 双闪 + 刹车到底 + fault，3 秒后恢复 = "失控后救车"。
+    //
+    // 只在非故障态触发，避免递归。原因写进 m_faultReason 给界面提示用。
+    if (!m_faultActive)
     {
-        m_faultActive = true;
-        m_faultTimer->start();
+        if (L.handbrake && m_speed > 40.0)
+        {
+            m_faultActive = true;
+            m_faultReason = QStringLiteral("高速拉手刹 → 后轮抱死甩尾失控");
+            m_faultTimer->start();
+        }
+        else if (m_mu < 0.6 && m_speed > 60.0 && (m_panicBrake || m_hardSteer))
+        {
+            m_faultActive = true;
+            if (m_panicBrake)
+                m_faultReason = QStringLiteral("湿滑路面高速急刹 → 轮胎抱死失控");
+            else
+                m_faultReason = QStringLiteral("湿滑路面高速猛打方向 → 甩尾失控");
+            m_faultTimer->start();
+        }
     }
 
     // ---- 故障注入：3 秒内强制双闪 + 刹车到底 + fault 标志 ----
@@ -489,6 +513,19 @@ void Widget::sendFrame()
         ui->absLabel->setProperty("on", m_absActive);
         style()->unpolish(ui->absLabel);
         style()->polish(ui->absLabel);
+    }
+
+    // 4-F：事故警示条。m_faultActive 时显示原因，恢复后隐藏。
+    // 每帧都 setText/setVisible 没关系（QLabel 相同文字不会触发重绘），
+    // 不像 QSS polish 那么重。
+    if (m_faultActive)
+    {
+        ui->faultBar->setText(QStringLiteral("  ⚠ 失控 ") + m_faultReason);
+        ui->faultBar->setVisible(true);
+    }
+    else
+    {
+        ui->faultBar->setVisible(false);
     }
 
     // 车身状态在独立面板里画。这里喂的是 f（已经被 boardState 覆盖过的"生效值"），
@@ -779,6 +816,7 @@ void Widget::onVehicleFaultRequested()
     // 为什么是 3 秒：短了看不及，长了演示要干等。而且 3 秒正好够速度从
     // 60 km/h 掉到 0（刹车 100 时每帧 -3，10Hz 就是 -30/s）。
     m_faultActive = true;
+    m_faultReason = QStringLiteral("手动注入故障（车身面板触发）");
     m_faultTimer->start();
 
     // 立刻刷新一次，别等下一个 100ms 才看到车亮起来
@@ -788,7 +826,8 @@ void Widget::onVehicleFaultRequested()
 void Widget::clearVehicleFault()
 {
     m_faultActive = false;
-    sendFrame();
+    m_faultReason.clear();
+    sendFrame();   // 这一帧会把 faultBar 隐藏掉
 }
 
 // ------------------------------------------------------------------

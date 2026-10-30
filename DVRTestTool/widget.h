@@ -129,8 +129,14 @@ private:
     int     m_brakePrev    = 0;
     double  m_brakeRate    = 0;     // %/s
     bool    m_panicBrake   = false; // 踩踏速率 > 120%/s 且踏板 > 70%
+    // 方向盘猛打检测：和急刹同理，看帧间变化量而不是绝对位置。
+    // 一次"左猛打/右猛打"按钮 = 90°/帧，快速拖动也能到 60°+。
+    int     m_wheelPrev    = 0;
+    bool    m_hardSteer    = false; // 帧间变化 > 60°
     // ABS 是否正在介入（请求制动力超过轮胎抓地力）。只影响仪表灯 + 减速度上限，
     // 不进协议 —— 它是仿真器内部的诊断量，落库没意义。
     bool    m_absActive    = false;
+    // 事故原因（用于界面提示）。空 = 没事故。
+    QString m_faultReason;
 };
 #endif // WIDGET_H
