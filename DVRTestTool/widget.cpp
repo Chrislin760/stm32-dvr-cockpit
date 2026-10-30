@@ -404,6 +404,11 @@ void Widget::updateDynamics(CarFrame& f, double dt)
         // 否则速度会在极速点反复跳（加一帧、减一帧，指针抖）。
         if (v > g.vmax)
             aDrive = qMax(0.0, aDrive - (v - g.vmax) * 8.0);
+
+        // 4-F-fix：μ 也限制驱动力。低附着路面大油门 → 驱动轮空转 →
+        // 实际传到地面的力也受 μ 限制。驱动轮载荷约为车重 60%（前驱），
+        // 所以上限 = μ × 0.6 × g。冰面上 aDrive 被 2.1 卡住，车几乎不走。
+        aDrive = qMin(aDrive, m_mu * 35.3 * 0.6);
     }
 
     // ---------- 3. 行驶阻力 ----------
@@ -421,27 +426,22 @@ void Widget::updateDynamics(CarFrame& f, double dt)
 
     // ---------- 4. 制动（4-F：非线性踏板 + 抓地力 + ABS）----------
     // 真实刹车踏板不是线性的：前段空行程、中段软、末段咬死。用 pow(p,1.5) 近似。
-    // 而且踏板请求的减速度可以【超过轮胎抓地力】—— 真车踩死踏板时轮胎并不会
-    // 得到更多制动力，只会抱死。所以这里有个硬上限：μ·g（路面附着系数 × 重力）。
-    //
-    //   干沥青 μ=0.85 → 上限 30 km/h/s
-    //   结冰   μ=0.10 → 上限 3.5 km/h/s（同一脚跺下去，制动距离差 8 倍）
-    //
-    // 请求超过上限 → ABS 介入：把减速度压到极限的 93%（ABS 平均效率略低于峰值，
-    // 因为它在"抱死-松开-抱死"之间循环），并点亮仪表盘上的 ABS 灯。
-    // 注意 ABS 不进协议帧：它是仿真器内部的诊断量，落库没意义；
-    // 它影响的"减速度上限"已经反映在 speed 里了。
     const double aBrakeReq = std::pow(brakePedal, 1.5) * 34.0;   // 满刹请求 ~0.94g
-    const double aGripMax  = m_mu * 35.3;                         // μ·g·3.6 → km/h/s
-
-    double aBrake;
-    if (aBrakeReq > aGripMax) {
-        m_absActive = true;
-        aBrake = aGripMax * 0.93;     // ABS 平均效率
-    } else {
-        m_absActive = false;
-        aBrake = aBrakeReq;
-    }
+    // μ·g·3.6 → km/h/s，轮胎能承受的最大纵向力。
+    const double aGripMax  = m_mu * 35.3;
+    //
+    // 4-F-fix：μ 直接缩放整个制动力，而不只做极限天花板。
+    // 原来 aBrakeReq < aGripMax 时（轻踩刹车）完全不受 μ 影响，
+    // 导致干沥青和湿滑路面踩 50% 刹车效果完全一样——只有踩到 92%+
+    // 触发 ABS 才看得出区别。现在用 gripScale = μ/0.85 缩放请求，
+    // 轻踩也有差异。物理依据：低附着路面轮胎滑动率-制力曲线斜率更小，
+    // 同样制动力矩请求，实际传递的减速力更低。
+    //
+    //   踩 50%（req=12）各路面实际制动力：
+    //     干沥青 12×1.00=12  / 湿 12×0.65=7.8 / 雪 12×0.29=3.5 / 冰 12×0.12=1.4
+    const double gripScale = m_mu / 0.85;
+    double aBrake = qMin(aBrakeReq * gripScale, aGripMax);
+    m_absActive = (aBrakeReq * gripScale >= aGripMax);
     // 手刹：额外 +15（驻车制动力）。高速拉手刹在 readState 里已经被触发成事故了，
     // 走到这里说明要么是低速驻车、要么是事故态中（fault 已把 brake 设到 100）。
     aBrake += (f.handbrake ? kHandbrakeMax : 0.0);
