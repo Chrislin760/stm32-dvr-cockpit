@@ -1005,7 +1005,7 @@ QLabel#absLabel[on=&quot;true&quot;]{color:#FFD9D4;background:#7C130D;border-col
          <item>
           <widget class="QLabel" name="musicHintLabel">
            <property name="text">
-            <string>第4课 QMediaPlayer + 第5课多窗体</string>
+            <string>独立窗口，可与本窗口同时操作</string>
            </property>
            <property name="alignment">
             <set>Qt::AlignCenter</set>

@@ -360,7 +360,7 @@ QToolTip {
  * ============================================================ */
 
 /* 入口按钮：面板底 + 顶部一道红光边，鼠标悬停整块泛红 */
-QPushButton#btn_openVehicleStatus {
+QPushButton#btn_openVehicleStatus, QPushButton#btn_openMusic {
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
                                 stop:0 #23252A, stop:0.5 #1A1C20, stop:1 #141518);
     border: 1px solid #34373D;
@@ -371,21 +371,21 @@ QPushButton#btn_openVehicleStatus {
     font-weight: 600;
     letter-spacing: 1px;
 }
-QPushButton#btn_openVehicleStatus:hover {
+QPushButton#btn_openVehicleStatus:hover, QPushButton#btn_openMusic:hover {
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
                                 stop:0 #2E1C1C, stop:1 #1C1416);
     border: 1px solid #E5352B;
     border-top: 2px solid #FF6B5E;
     color: #FFB3AC;
 }
-QPushButton#btn_openVehicleStatus:pressed {
+QPushButton#btn_openVehicleStatus:pressed, QPushButton#btn_openMusic:pressed {
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
                                 stop:0 #C42B22, stop:1 #E5352B);
     border-color: #FF6B5E;
     color: #FFFFFF;
 }
 
-QLabel#vehicleHintLabel {
+QLabel#vehicleHintLabel, QLabel#musicHintLabel {
     color: #6E7178;
     font-size: 11px;
     padding: 0 6px;

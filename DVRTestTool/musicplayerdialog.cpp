@@ -28,6 +28,20 @@ MusicPlayerDialog::MusicPlayerDialog(QWidget *parent)
     ui->setupUi(this);
     applyTheme(this);
 
+    // 禁止双击编辑歌单项 —— QListView 默认双击进编辑模式，
+    // 我们要双击 = 播放，不是改文件名。
+    ui->listView->setEditTriggers(QAbstractItemView::NoEditTriggers);
+
+    // 传输按钮：主题 QSS 的 padding:7px 16px 会吃掉 32px，44px 按钮只剩 12px
+    // 放字，3 个中文字被裁成乱码。覆盖 padding + 加宽。
+    const char *ctrlStyle = "padding:2px 6px;font-size:12px;";
+    for (auto *btn : {ui->btn_prev, ui->btn_play, ui->btn_pause,
+                      ui->btn_stop, ui->btn_next}) {
+        btn->setStyleSheet(QString::fromLatin1(ctrlStyle));
+        btn->setMinimumWidth(64);
+        btn->setMaximumWidth(84);
+    }
+
     // ---- 信号连接 ----
     connect(audio, &QAudioOutput::mutedChanged, this,
             [this](bool muted) {
@@ -42,6 +56,12 @@ MusicPlayerDialog::MusicPlayerDialog(QWidget *parent)
             this, &MusicPlayerDialog::onPositionChanged);
     connect(player, &QMediaPlayer::durationChanged,
             this, &MusicPlayerDialog::onDurationChanged);
+
+    // 播放出错时把错误显示出来，不然"点了没反应"没法排查。
+    connect(player, &QMediaPlayer::errorOccurred, this,
+            [this](QMediaPlayer::Error, const QString &msg) {
+        ui->nowPlayingLabel->setText(QStringLiteral("播放错误: ") + msg);
+    });
 
     // ---- 歌单 ----
     ui->listView->setModel(model);

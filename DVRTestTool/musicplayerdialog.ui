@@ -452,7 +452,7 @@
    <item>
     <widget class="QLabel" name="hintLabel">
      <property name="text">
-      <string>双击列表播放 · 第4课 QMediaPlayer + 第5课多窗体</string>
+      <string>双击列表播放</string>
      </property>
      <property name="styleSheet">
       <string notr="true">QLabel#hintLabel{color:#4C5057;font-size:10px;}</string>
