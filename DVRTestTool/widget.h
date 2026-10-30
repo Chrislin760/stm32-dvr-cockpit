@@ -14,6 +14,7 @@ class Widget;
 QT_END_NAMESPACE
 
 class VehicleStatusDialog;
+class MusicPlayerDialog;
 
 class Widget : public QWidget
 {
@@ -50,6 +51,9 @@ private slots:
 
     // ---- 车身状态面板（4-B：拆成独立非模态子窗口）----
     void on_btn_openVehicleStatus_clicked();
+
+    // ---- 车载音乐（4-G：第4课 QMediaPlayer + 第5课多窗体）----
+    void on_btn_openMusic_clicked();
 
     // ---- 4-A4：模拟发生故障 ----
     void onVehicleFaultRequested();   // 子窗口点了"模拟发生故障" / 手刹高速事故复用它
@@ -111,6 +115,10 @@ private:
     // 车门/安全带/灯的复选框状态存在这个对象里，主窗口 readState() 随时能读，
     // 不需要在主窗口再养一份 bool 去跟它同步，也不怕窗口没打开时读到空指针。
     VehicleStatusDialog *m_vehicleDlg = nullptr;
+
+    // 4-G：车载音乐播放器。和车身面板一样的模式：构造时建好但不 show，
+    // 点按钮才弹出来。非模态，可以一边开车一边听歌。
+    MusicPlayerDialog *m_musicDlg = nullptr;
 
     // 4-A4：故障注入。点击后 3 秒内强制：
     //   双闪 + 刹车灯 + 刹车到底（速度会掉得很快）+ 帧里 fault = true

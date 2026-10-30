@@ -981,6 +981,41 @@ QLabel#absLabel[on=&quot;true&quot;]{color:#FFD9D4;background:#7C130D;border-col
           </widget>
          </item>
          <item>
+          <widget class="QPushButton" name="btn_openMusic">
+           <property name="minimumSize">
+            <size>
+             <width>0</width>
+             <height>52</height>
+            </size>
+           </property>
+           <property name="maximumSize">
+            <size>
+             <width>16777215</width>
+             <height>60</height>
+            </size>
+           </property>
+           <property name="cursor">
+            <cursorShape>PointingHandCursor</cursorShape>
+           </property>
+           <property name="text">
+            <string>🎵 打开车载音乐</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QLabel" name="musicHintLabel">
+           <property name="text">
+            <string>第4课 QMediaPlayer + 第5课多窗体</string>
+           </property>
+           <property name="alignment">
+            <set>Qt::AlignCenter</set>
+           </property>
+           <property name="styleSheet">
+            <string notr="true">QLabel#musicHintLabel{color:#4C5057;font-size:10px;}</string>
+           </property>
+          </widget>
+         </item>
+         <item>
           <spacer name="rightBottomSpacer">
            <property name="orientation">
             <enum>Qt::Vertical</enum>

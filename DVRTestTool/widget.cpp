@@ -1,6 +1,7 @@
 #include "widget.h"
 #include "ui_widget.h"
 #include "vehiclestatusdialog.h"
+#include "musicplayerdialog.h"
 #include "themehelper.h"
 #include <QDateTime>
 #include <QFile>
@@ -144,6 +145,9 @@ Widget::Widget(QWidget *parent)
     // 四个灯的复选框真身在这个对象里，主窗口 readState() 每帧都要读它。
     // 如果改成"点按钮才 new"，窗口没打开时 readState() 就没地方取值了。
     m_vehicleDlg = new VehicleStatusDialog(this);
+
+    // 4-G：车载音乐播放器。也是构造时建好但不 show。
+    m_musicDlg = new MusicPlayerDialog(this);
 
     // 4-A4：故障注入
     connect(m_vehicleDlg, &VehicleStatusDialog::faultRequested,
@@ -801,6 +805,37 @@ void Widget::on_btn_openVehicleStatus_clicked()
     m_vehicleDlg->show();
     m_vehicleDlg->raise();            // 盖在主窗口上面，别一打开就被遮住
     m_vehicleDlg->activateWindow();
+}
+
+// ------------------------------------------------------------------
+//  4-G：车载音乐播放器（第4课 QMediaPlayer + 第5课多窗体）
+// ------------------------------------------------------------------
+
+void Widget::on_btn_openMusic_clicked()
+{
+    // 和车身面板完全一样的逻辑：show() 非模态，可以一边开车一边听歌。
+    if (!m_musicDlg->isVisible())
+    {
+        // 贴着主窗口右边放（如果车身面板已经开着就往下叠）
+        QRect avail = screen() ? screen()->availableGeometry() : QRect(0, 0, 1920, 1080);
+        int x = geometry().right() + 12;
+        int y = geometry().top();
+
+        // 右边放不下就退回主窗口居中
+        if (x + m_musicDlg->width() > avail.right())
+        {
+            x = geometry().center().x() - m_musicDlg->width() / 2;
+            y = geometry().center().y() - m_musicDlg->height() / 2;
+        }
+        x = qBound(avail.left(), x, qMax(avail.left(), avail.right() - m_musicDlg->width()));
+        y = qBound(avail.top(),  y, qMax(avail.top(),  avail.bottom() - m_musicDlg->height()));
+
+        m_musicDlg->move(x, y);
+    }
+
+    m_musicDlg->show();
+    m_musicDlg->raise();
+    m_musicDlg->activateWindow();
 }
 
 // ------------------------------------------------------------------
