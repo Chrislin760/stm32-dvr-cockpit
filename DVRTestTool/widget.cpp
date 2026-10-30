@@ -10,6 +10,8 @@
 #include <QScreen>
 #include <QSignalBlocker>
 #include <QPixmap>
+#include <QStyle>
+#include <cmath>           // std::pow（刹车踏板非线性）
 
 /* ---------------------------------------------------------------
  *  UI 素材 / 主题相关的小工具
@@ -150,6 +152,16 @@ Widget::Widget(QWidget *parent)
     m_faultTimer->setSingleShot(true);
     m_faultTimer->setInterval(3000);      // 3 秒后自动恢复
     connect(m_faultTimer, &QTimer::timeout, this, &Widget::clearVehicleFault);
+
+    // 4-F：路面条件切换。μ 决定最大减速度和 ABS 何时介入。
+    // 顺序就是下拉框里的顺序，onRoadChanged 按下标取 μ。
+    ui->roadCombo->addItem(QStringLiteral("干沥青"),   0.85);
+    ui->roadCombo->addItem(QStringLiteral("湿滑"),     0.55);
+    ui->roadCombo->addItem(QStringLiteral("积雪"),     0.25);
+    ui->roadCombo->addItem(QStringLiteral("结冰"),     0.10);
+    connect(ui->roadCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &Widget::onRoadChanged);
+    // 默认干沥青（idx 0）—— m_mu 已经在头里初始化成 0.85，这里不用再设。
 }
 
 Widget::~Widget()
@@ -207,8 +219,32 @@ void Widget::readState(CarFrame& f)
         L.rightTurn  = boardState.rightTurn;
     }
 
+    // ---- 4-F：刹车踏板速率 → 判急刹 ----
+    // 必须在故障注入【之前】算：故障会把 f.brake 改成 100，那一帧的速率就失真了。
+    // 急刹不是看踏板在哪，是看踏板【变化得多快】—— 滑块"点击跳值"天然是急刹，
+    // "拖动"天然是缓踩，10Hz 采样足够分辨。
+    {
+        const double dt = sendTimer->interval() / 1000.0;
+        m_brakeRate  = (f.brake - m_brakePrev) / qMax(dt, 0.001);
+        m_brakePrev  = f.brake;
+        m_panicBrake = (m_brakeRate > 120.0 && f.brake > 70);
+    }
+
+    // ---- 4-F：手刹高速事故 ----
+    // 真车高速拉手刹 = 后轮抱死 = 甩尾失控。我们模型没有横向动力学，
+    // 没法真画甩尾，但可以复用故障注入：速度 > 40 拉手刹 → 直接进故障态，
+    // 3 秒内双闪 + 刹车到底 + fault，模拟"失控后救车"。
+    // 只在非故障态触发，避免递归（onVehicleFaultRequested 会 sendFrame，
+    // 而我们正在 readState 里，不能重入）。
+    if (L.handbrake && m_speed > 40.0 && !m_faultActive)
+    {
+        m_faultActive = true;
+        m_faultTimer->start();
+    }
+
     // ---- 故障注入：3 秒内强制双闪 + 刹车到底 + fault 标志 ----
     // 注意放在板子覆盖【之后】：故障是"车辆出事了"，优先级高于一切输入。
+    // 手刹高速事故的触发在上面，到这里 m_faultActive 已经置位，这一帧就会生效。
     if (m_faultActive)
     {
         f.fault      = true;
@@ -330,7 +366,9 @@ const GearSpec kGears[7] = {
 const double kRollResist   = 0.35;    // 滚动阻力 km/h/s
 const double kAeroK        = 1.0e-4;  // 空气阻力：a = k * v²
 const double kEngineBrake  = 3.0;     // 松油门时的发动机制动 km/h/s
-const double kBrakeMax     = 28.0;    // 脚刹踩到底的减速度
+// 4-F 起，脚刹改成"非线性踏板 + 抓地力上限 + ABS"，原来的 kBrakeMax(28) 不再适用：
+//   满刹请求 = pow(1,1.5)*34 ≈ 34，干沥青抓地力上限 μ·g ≈ 30，ABS 压到 30*0.93 ≈ 28。
+//   数值上跟原来的 28 接近，但语义完全不同 —— 现在是"被轮胎上限卡住"，不是"踏板最大就这么多"。
 const double kHandbrakeMax = 15.0;    // 手刹减速度
 const double kVmaxLimit    = 180.0;   // 车速表上限
 
@@ -381,11 +419,35 @@ void Widget::updateDynamics(CarFrame& f, double dt)
             aResist += kEngineBrake;
     }
 
-    // ---------- 4. 制动 ----------
-    // 脚刹和油门同时踩时，刹车力（28）远大于最大驱动力（10），
-    // 所以天然是"刹车优先"，不需要额外判断。
-    const double aBrake = brakePedal * kBrakeMax
-                        + (f.handbrake ? kHandbrakeMax : 0.0);
+    // ---------- 4. 制动（4-F：非线性踏板 + 抓地力 + ABS）----------
+    // 真实刹车踏板不是线性的：前段空行程、中段软、末段咬死。用 pow(p,1.5) 近似。
+    // 而且踏板请求的减速度可以【超过轮胎抓地力】—— 真车踩死踏板时轮胎并不会
+    // 得到更多制动力，只会抱死。所以这里有个硬上限：μ·g（路面附着系数 × 重力）。
+    //
+    //   干沥青 μ=0.85 → 上限 30 km/h/s
+    //   结冰   μ=0.10 → 上限 3.5 km/h/s（同一脚跺下去，制动距离差 8 倍）
+    //
+    // 请求超过上限 → ABS 介入：把减速度压到极限的 93%（ABS 平均效率略低于峰值，
+    // 因为它在"抱死-松开-抱死"之间循环），并点亮仪表盘上的 ABS 灯。
+    // 注意 ABS 不进协议帧：它是仿真器内部的诊断量，落库没意义；
+    // 它影响的"减速度上限"已经反映在 speed 里了。
+    const double aBrakeReq = std::pow(brakePedal, 1.5) * 34.0;   // 满刹请求 ~0.94g
+    const double aGripMax  = m_mu * 35.3;                         // μ·g·3.6 → km/h/s
+
+    double aBrake;
+    if (aBrakeReq > aGripMax) {
+        m_absActive = true;
+        aBrake = aGripMax * 0.93;     // ABS 平均效率
+    } else {
+        m_absActive = false;
+        aBrake = aBrakeReq;
+    }
+    // 手刹：额外 +15（驻车制动力）。高速拉手刹在 readState 里已经被触发成事故了，
+    // 走到这里说明要么是低速驻车、要么是事故态中（fault 已把 brake 设到 100）。
+    aBrake += (f.handbrake ? kHandbrakeMax : 0.0);
+
+    // 脚刹和油门同时踩时，刹车力（~30）远大于最大驱动力（10），
+    // 天然"刹车优先"，不用额外判断。
 
     // ---------- 5. 积分 ----------
     v += (aDrive - aResist - aBrake) * dt;
@@ -419,6 +481,15 @@ void Widget::sendFrame()
     ui->speedLabel->setText(QString("%1 km/h").arg(f.speed, 0, 'f', 1));
     ui->speedDial->setSpeed(f.speed);
     ui->gearPlate->setActive(f.gear);
+
+    // 4-F：ABS 指示灯。只在状态变化时 polish，避免每帧重算样式。
+    // m_absActive 是 updateDynamics 里设的 —— 请求制动力超过轮胎抓地力时为 true。
+    if (ui->absLabel->property("on").toBool() != m_absActive)
+    {
+        ui->absLabel->setProperty("on", m_absActive);
+        style()->unpolish(ui->absLabel);
+        style()->polish(ui->absLabel);
+    }
 
     // 车身状态在独立面板里画。这里喂的是 f（已经被 boardState 覆盖过的"生效值"），
     // 不是复选框的原值 —— 板子在线时灯是板子说了算的，车身图必须跟板子走。
@@ -718,6 +789,23 @@ void Widget::clearVehicleFault()
 {
     m_faultActive = false;
     sendFrame();
+}
+
+// ------------------------------------------------------------------
+//  4-F：路面条件切换
+//
+//  下拉框每一项挂了一个 μ 值（构造时 addItem 的第二个参数）。
+//  切换后直接改 m_mu，updateDynamics 下一帧就用新值算抓地力上限。
+//
+//  为什么用 itemData 而不是 switch(idx)：
+//    顺序就是下拉框顺序，硬编码下标也行；但 itemData 把"文字"和"数值"绑在一起，
+//    以后改顺序、加项都不用动这里。这也是 Qt 下拉框挂用户数据的惯用法。
+// ------------------------------------------------------------------
+void Widget::onRoadChanged(int idx)
+{
+    const double mu = ui->roadCombo->itemData(idx).toDouble();
+    if (mu > 0.0)
+        m_mu = mu;
 }
 
 // ------------------------------------------------------------------

@@ -349,6 +349,40 @@
                </widget>
               </item>
               <item>
+               <widget class="QLabel" name="roadLabel">
+                <property name="text">
+                 <string>路面</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QComboBox" name="roadCombo">
+                <property name="minimumSize">
+                 <size>
+                  <width>96</width>
+                  <height>0</height>
+                 </size>
+                </property>
+                <property name="toolTip">
+                 <string>切换路面会改变轮胎附着系数 μ，直接影响最大减速度和 ABS 何时介入。干沥青 μ≈0.85，结冰 μ≈0.10（制动距离差 8 倍）。</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QLabel" name="absLabel">
+                <property name="text">
+                 <string>ABS</string>
+                </property>
+                <property name="alignment">
+                 <set>Qt::AlignCenter</set>
+                </property>
+                <property name="styleSheet">
+                 <string notr="true">QLabel#absLabel{color:#5C5F66;border:1px solid #33363C;border-radius:4px;padding:1px 8px;font-size:11px;font-weight:700;}
+QLabel#absLabel[on=&quot;true&quot;]{color:#FFD9D4;background:#7C130D;border-color:#E5352B;}</string>
+                </property>
+               </widget>
+              </item>
+              <item>
                <spacer name="pedalsSpacer">
                 <property name="orientation">
                  <enum>Qt::Horizontal</enum>

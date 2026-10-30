@@ -13,6 +13,11 @@ SpeedDialWidget::SpeedDialWidget(QWidget *parent)
     setStyleSheet(QStringLiteral("background: transparent;"));
     setMinimumSize(180, 180);
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+
+    // 4-F：指针惯性动画，≈30Hz。懒启动——setSpeed 时才 start，
+    // onAnimTick 追上目标后 stop，平时不空转省 CPU。
+    m_anim.setInterval(33);
+    connect(&m_anim, &QTimer::timeout, this, &SpeedDialWidget::onAnimTick);
 }
 
 QSize SpeedDialWidget::sizeHint() const        { return QSize(300, 300); }
@@ -21,9 +26,26 @@ QSize SpeedDialWidget::minimumSizeHint() const { return QSize(180, 180); }
 void SpeedDialWidget::setSpeed(double kmh)
 {
     kmh = qBound(0.0, kmh, m_maxKmh);
-    if (qFuzzyCompare(kmh + 1.0, m_speed + 1.0))
+    // 4-F：只更新目标值，指针的实际位置由 onAnimTick 低通追赶。
+    // 不做 qFuzzyCompare 提前返回：即使 target 没变，disp 可能还在追，
+    // 但那种情况 timer 已经在跑、自己会停，这里不用管。
+    m_target = kmh;
+    if (!m_anim.isActive())
+        m_anim.start();
+}
+
+void SpeedDialWidget::onAnimTick()
+{
+    const double delta = m_target - m_dispSpeed;
+    // 收敛判据：剩余差距 < 0.05 km/h（比半个刻度还小）就认为到位，
+    // 对齐到 target 后停表。否则每帧吃掉 30% 的差距（指数衰减），
+    // 30Hz 下大约 0.8~1.2s 走完 0→240 全程，小变化（±10）约 200ms。
+    if (qAbs(delta) < 0.05) {
+        m_dispSpeed = m_target;
+        m_anim.stop();
         return;
-    m_speed = kmh;
+    }
+    m_dispSpeed += delta * 0.30;
     update();
 }
 
@@ -65,7 +87,9 @@ void SpeedDialWidget::paintEvent(QPaintEvent *)
     p.setClipping(false);
 
     // ---------- 2. 指针 ----------
-    const double ratio = m_speed / m_maxKmh;
+    // 4-F：角度用 m_dispSpeed（低通后的显示值），不是 m_target。
+    // 所以急刹时指针会"滑"下去而不是瞬切，有机械表针的重量感。
+    const double ratio = m_dispSpeed / m_maxKmh;
     const double ang   = START_DEG + ratio * SWEEP_DEG;
 
     p.save();

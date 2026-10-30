@@ -52,8 +52,11 @@ private slots:
     void on_btn_openVehicleStatus_clicked();
 
     // ---- 4-A4：模拟发生故障 ----
-    void onVehicleFaultRequested();   // 子窗口点了"模拟发生故障"
+    void onVehicleFaultRequested();   // 子窗口点了"模拟发生故障" / 手刹高速事故复用它
     void clearVehicleFault();         // 3 秒后自动恢复
+
+    // ---- 4-F：路面条件切换 ----
+    void onRoadChanged(int idx);
 
 private:
     Ui::Widget *ui;
@@ -112,7 +115,22 @@ private:
     // 4-A4：故障注入。点击后 3 秒内强制：
     //   双闪 + 刹车灯 + 刹车到底（速度会掉得很快）+ 帧里 fault = true
     // 3 秒后自动恢复，模拟"突然出故障、驾驶员紧急处置完"的完整过程。
+    // 4-F 起也用作"手刹高速事故"的归宿 —— 拉手刹超过 40km/h 直接进这个态。
     bool    m_faultActive = false;
     QTimer *m_faultTimer  = nullptr;
+
+    // ---- 4-F：刹车真实化（非线性踏板 + 抓地力 + ABS）+ 路面条件 ----
+    // 轮胎附着系数 μ。干燥沥青 0.85 / 湿滑 0.55 / 积雪 0.25 / 结冰 0.10。
+    // 直接决定最大减速度（μ·g）和 ABS 何时介入。切换由 onRoadChanged 改。
+    double m_mu = 0.85;
+    // 上一帧的刹车踏板位置（0~100），用来算"踩踏速率" → 判急刹。
+    // 急刹不是看踏板在哪，是看踏板【变化得多快】 —— 一脚跺下去和慢慢推到同一位
+    // 置，位置一样但速率天差地别。
+    int     m_brakePrev    = 0;
+    double  m_brakeRate    = 0;     // %/s
+    bool    m_panicBrake   = false; // 踩踏速率 > 120%/s 且踏板 > 70%
+    // ABS 是否正在介入（请求制动力超过轮胎抓地力）。只影响仪表灯 + 减速度上限，
+    // 不进协议 —— 它是仿真器内部的诊断量，落库没意义。
+    bool    m_absActive    = false;
 };
 #endif // WIDGET_H
