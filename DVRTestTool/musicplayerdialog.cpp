@@ -220,8 +220,17 @@ void MusicPlayerDialog::on_btn_next_clicked()
 {
     if (data.isEmpty())
         return;
-    // 下一首按钮不走模式逻辑，直接顺序+1（循环到头）
-    pos = (pos + 1) % data.size();
+    const int mode = ui->combo_mode->currentIndex();
+    if (mode == RAND_PLAY && data.size() > 1) {
+        // 随机模式：下一首也随机选（避免连续选到同一首）
+        int newPos;
+        do { newPos = rand() % data.size(); } while (newPos == pos);
+        pos = newPos;
+    } else {
+        // 其他模式：顺序 +1（循环到头）
+        // 单曲循环时点"下一首"也前进，不重放当前 —— 用户手动点了就说明想换歌
+        pos = (pos + 1) % data.size();
+    }
     playSource();
 }
 
