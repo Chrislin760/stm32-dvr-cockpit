@@ -6,8 +6,8 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>778</width>
-    <height>607</height>
+    <width>960</width>
+    <height>640</height>
    </rect>
   </property>
   <property name="windowTitle">
@@ -45,6 +45,26 @@
         <enum>QSizePolicy::Expanding</enum>
        </property>
       </spacer>
+     </item>
+     <item>
+      <widget class="QLabel" name="dotCockpitLabel">
+       <property name="text">
+        <string>● 座舱未接入</string>
+       </property>
+       <property name="alignment">
+        <set>Qt::AlignCenter</set>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLabel" name="dotDashLabel">
+       <property name="text">
+        <string>● 仪表盘未接入</string>
+       </property>
+       <property name="alignment">
+        <set>Qt::AlignCenter</set>
+       </property>
+      </widget>
      </item>
     </layout>
    </item>

@@ -1,5 +1,6 @@
 QT += core gui widgets network serialport
 QT += multimedia
+QT += sql
 
 CONFIG += c++17
 
@@ -16,6 +17,9 @@ SOURCES += \
     widget.cpp \
     vehiclestatusdialog.cpp \
     musicplayerdialog.cpp \
+    eventlog.cpp \
+    eventlogdialog.cpp \
+    reverseradardialog.cpp \
     $$COCKPIT/steerwheelwidget.cpp \
     $$COCKPIT/speeddialwidget.cpp \
     $$COCKPIT/gearplatewidget.cpp \
@@ -27,6 +31,9 @@ HEADERS += \
     widget.h \
     vehiclestatusdialog.h \
     musicplayerdialog.h \
+    eventlog.h \
+    eventlogdialog.h \
+    reverseradardialog.h \
     ../common/protocol.h \
     ../common/themehelper.h \
     $$COCKPIT/steerwheelwidget.h \
@@ -38,7 +45,8 @@ HEADERS += \
 FORMS += \
     widget.ui \
     vehiclestatusdialog.ui \
-    musicplayerdialog.ui
+    musicplayerdialog.ui \
+    eventlogdialog.ui
 
 # 公共协议头放在 ../common，三个工程共用同一份
 INCLUDEPATH += $$PWD/../common

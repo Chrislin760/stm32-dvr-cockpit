@@ -83,7 +83,11 @@ bool BoardLink::parseLine(const QByteArray &line, BoardState &out)
         return false;
 
     const QStringList parts = text.split(',');
-    if (parts.size() != 5)
+    // 5 段 = 老固件（只有方向盘/油门/转向灯）
+    // 7 段 = 新固件（末尾多了温度、倒车雷达）
+    // 两种都得认：刷固件和换上位机从来不是同时发生的，中间必然有一段
+    // 时间"新固件配老软件"或"老固件配新软件"，不兼容就会直接连不上。
+    if (parts.size() != 5 && parts.size() != 7)
         return false;
     if (parts[0] != "B")
         return false;
@@ -100,6 +104,26 @@ bool BoardLink::parseLine(const QByteArray &line, BoardState &out)
     out.acc       = qBound(0, acc, 100);
     out.leftTurn  = (left  != 0);
     out.rightTurn = (right != 0);
+
+    if (parts.size() == 7)
+    {
+        bool ok5 = false, ok6 = false;
+        const int temp = parts[5].toInt(&ok5);
+        const int ird  = parts[6].toInt(&ok6);
+        if (!(ok5 && ok6))
+            return false;
+
+        out.tempX10   = qBound(-400, temp, 1250);   // -40.0℃ ~ 125.0℃ 之外当噪声
+        out.irNear    = (ird != 0);
+        out.hasSensor = true;
+    }
+    else
+    {
+        out.tempX10   = 0;
+        out.irNear    = false;
+        out.hasSensor = false;
+    }
+
     return true;
 }
 void BoardLink::onErrorOccurred(QSerialPort::SerialPortError error)
@@ -117,12 +141,16 @@ void BoardLink::sendDownlink(const CarFrame &f)
     if (!m_port || !m_port->isOpen())
         return;
 
-    QByteArray line = QString("P,%1,%2,%3,%4,%5\r\n")
+    // P,left,right,low,high,brakeL,horn
+    // 最后一个 horn 是后加的：固件端先按 6 段解析，失败再退回 5 段，
+    // 所以就算板子里还是老固件，这一帧也不会被丢掉（老固件只看前 5 个）。
+    QByteArray line = QString("P,%1,%2,%3,%4,%5,%6\r\n")
                           .arg(f.leftTurn   ? 1 : 0)
                           .arg(f.rightTurn  ? 1 : 0)
                           .arg(f.lowBeam    ? 1 : 0)
                           .arg(f.highBeam   ? 1 : 0)
                           .arg(f.brakeLight ? 1 : 0)
+                          .arg(m_horn       ? 1 : 0)
                           .toLatin1();
 
     m_port->write(line);

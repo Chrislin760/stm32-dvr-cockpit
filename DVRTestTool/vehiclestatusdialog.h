@@ -54,6 +54,19 @@ public:
     void applyState(const CarLights &s, bool fault, bool fromBoard,
                     double speedKmh = 0.0);
 
+    /**
+     * 键盘驾驶用：直接拉 / 松手刹。
+     *
+     * 为什么不让键盘自己去点复选框：
+     *   复选框的勾选状态是全局唯一的一份，绕过去改 UI 会漏掉
+     *   onUiToggled() 里那套"现实联动归一化"（手刹亮刹车灯、
+     *   车身图重画）。所以入口留在这里，键盘只负责喊一声。
+     *
+     * 用 QSignalBlocker 挡住 toggled 再手动调 onUiToggled()，
+     * 是为了保证"状态改完了才触发一次重画"，不会中途画两遍。
+     */
+    void setHandbrake(bool on);
+
 signals:
     /// 点了"模拟发生故障"
     void faultRequested();

@@ -61,6 +61,39 @@ QLabel#boardStateLabel {
     min-width: 130px;
 }
 
+/* ---------- 板载传感器（顶栏）：车内温度 / 倒车雷达 ----------
+ * 和 boardStateLabel 同一套"胶囊"外观，因为它们都是设备状态。
+ * 雷达告警用动态属性 alert 切换 —— 只在真靠近时变红，
+ * 平时保持灰色，不能让它一直抢眼。 */
+QLabel#tempLabel, QLabel#radarLabel {
+    background-color: #1E2024;
+    border: 1px solid #33363C;
+    border-radius: 13px;
+    padding: 4px 12px;
+    font-size: 12px;
+    color: #9A9DA3;
+    min-width: 86px;
+}
+QLabel#radarLabel[alert="true"] {
+    background-color: #7C130D;
+    border: 1px solid #C22A21;
+    color: #FFD9D4;
+    font-weight: 700;
+}
+
+/* 鸣笛提示：只有按住喇叭（H 键）时才出现，松手就隐掉，
+ * 所以给它一个稳定的最小宽度，避免出现/消失时把右边的标签挤来挤去。 */
+QLabel#hornLabel {
+    background-color: #7C130D;
+    border: 1px solid #C22A21;
+    border-radius: 13px;
+    padding: 4px 12px;
+    font-size: 12px;
+    color: #FFD9D4;
+    font-weight: 700;
+    min-width: 58px;
+}
+
 QLabel#timeLabel {
     background-color: transparent;
     border: none;
@@ -97,12 +130,39 @@ QLabel#capClutch, QLabel#capBrake, QLabel#capAcc {
     font-size: 12px;
 }
 
-/* 大号读数 */
+/* 方向盘转角的居中读数。
+   转角旋钮隐藏之后，这一行只剩它一个，是方向盘正下方的视觉锚点，
+   所以字号和字重都比原来抬一档，让它撑得起中轴线。 */
 QLabel#wheelAngleLabel {
-    color: #C9CBCF;
-    font-size: 15px;
-    font-weight: 600;
+    color: #E8EAED;
+    font-size: 20px;
+    font-weight: 700;
     letter-spacing: 1px;
+}
+
+/* ---------- 挡位下方的状态提示 ----------
+ *
+ * 这一行同时承担三件事：告诉用户现在是自动挡还是手动挡、
+ * 换挡被拒时说明原因、自动挡时提示当前在几挡。
+ * 所以它必须是"随时会变红"的 —— 用动态属性 warn 切换，
+ * 比每帧 setStyleSheet 拼接字符串省得多。 */
+QLabel#gearHintLabel {
+    color: #6E7178;
+    font-size: 11px;
+    padding: 0 2px;
+}
+QLabel#gearHintLabel[warn="true"] {
+    color: #FF8B80;
+    font-weight: 700;
+}
+
+QCheckBox#autoGearCheck {
+    color: #C9CBCF;
+    font-size: 11px;
+    padding: 2px 8px;
+}
+QCheckBox#autoGearCheck:checked {
+    color: #FF8B80;
 }
 
 /* GameClient 侧还没换装的窗口也在用这两个名字，留一条兜底，别让它变糊 */
@@ -359,8 +419,12 @@ QToolTip {
  *  4-B：车身状态面板（VehicleStatusDialog） + 主窗口入口按钮
  * ============================================================ */
 
-/* 入口按钮：面板底 + 顶部一道红光边，鼠标悬停整块泛红 */
-QPushButton#btn_openVehicleStatus, QPushButton#btn_openMusic {
+/* 入口按钮：面板底 + 顶部一道红光边，鼠标悬停整块泛红。
+ *
+ * 四个按钮（车身 / 音乐 / 日志 / 倒车雷达）走同一套样式、同一个高度，
+ * 右侧入口区才像一条整齐的"功能列"，而不是高低错落的杂货铺。 */
+QPushButton#btn_openVehicleStatus, QPushButton#btn_openMusic,
+QPushButton#btn_openLog, QPushButton#btn_openReverseRadar {
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
                                 stop:0 #23252A, stop:0.5 #1A1C20, stop:1 #141518);
     border: 1px solid #34373D;
@@ -371,30 +435,84 @@ QPushButton#btn_openVehicleStatus, QPushButton#btn_openMusic {
     font-weight: 600;
     letter-spacing: 1px;
 }
-QPushButton#btn_openVehicleStatus:hover, QPushButton#btn_openMusic:hover {
+QPushButton#btn_openVehicleStatus:hover, QPushButton#btn_openMusic:hover,
+QPushButton#btn_openLog:hover, QPushButton#btn_openReverseRadar:hover {
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
                                 stop:0 #2E1C1C, stop:1 #1C1416);
     border: 1px solid #E5352B;
     border-top: 2px solid #FF6B5E;
     color: #FFB3AC;
 }
-QPushButton#btn_openVehicleStatus:pressed, QPushButton#btn_openMusic:pressed {
+QPushButton#btn_openVehicleStatus:pressed, QPushButton#btn_openMusic:pressed,
+QPushButton#btn_openLog:pressed, QPushButton#btn_openReverseRadar:pressed {
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
                                 stop:0 #C42B22, stop:1 #E5352B);
     border-color: #FF6B5E;
     color: #FFFFFF;
 }
 
-QLabel#vehicleHintLabel, QLabel#musicHintLabel {
+/* 倒车雷达入口单独提亮一档：它是唯一一个会"自己弹出来"的功能，
+ * 挂 R 挡之前用户得先注意到它存在。 */
+QPushButton#btn_openReverseRadar {
+    border-top-color: #FF8A5E;
+    color: #FFD9D0;
+}
+QPushButton#btn_openReverseRadar:hover {
+    color: #FFC3B6;
+}
+
+QLabel#vehicleHintLabel, QLabel#musicHintLabel, QLabel#logHintLabel,
+QLabel#reverseHintLabel {
     color: #6E7178;
-    font-size: 11px;
-    padding: 0 6px;
+    font-size: 10px;
+    padding: 0 4px;
 }
 
 /* 子窗口本体：比主面板稍亮一点，看起来是"浮"在上面的一层 */
-QDialog#VehicleStatusDialog {
+QDialog#VehicleStatusDialog, QDialog#EventLogDialog, QDialog#MusicPlayerDialog,
+QDialog#ReverseRadarDialog {
     background-color: #131417;
 }
+
+/* 倒车雷达窗口底部的「挂 R 挡自动弹出」勾选框 */
+QCheckBox#reverseAutoCheck {
+    color: #9AA0A8;
+    font-size: 12px;
+    spacing: 8px;
+}
+QCheckBox#reverseAutoCheck:hover {
+    color: #D8D9DA;
+}
+
+/* ---------- 车辆失控警示框（QMessageBox） ----------
+ *
+ * 不用给它设 objectName：QMessageBox 内部两个 label 的名字是 Qt 写死的，
+ * 直接用 qt_msgbox_label / qt_msgbox_informativelabel 就能分别上色。
+ * 这个框是给"出事了"用的，所以标题用强调红加粗，和页面里别的提示区分开。 */
+QMessageBox {
+    background-color: #141519;
+}
+QMessageBox QLabel#qt_msgbox_label {
+    color: #FF5A4E;
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+QMessageBox QLabel#qt_msgbox_informativelabel {
+    color: #C9CBD0;
+    font-size: 13px;
+}
+QMessageBox QPushButton {
+    min-width: 84px;
+    padding: 6px 18px;
+    background: #E5352B;
+    color: #FFFFFF;
+    border: none;
+    border-radius: 5px;
+    font-weight: 600;
+}
+QMessageBox QPushButton:hover  { background: #F0473D; }
+QMessageBox QPushButton:pressed{ background: #C22A21; }
 QLabel#titleLabel {
     font-size: 16px;
     font-weight: 600;
@@ -437,3 +555,178 @@ QLabel#warnLabel[alarm="true"] {
     border-radius: 6px;
     padding: 5px 8px;
 }
+
+/* ============================================================
+ *  GameServer 控制台页
+ *  ------------------------------------------------------------
+ *  这一整段只用 GameServer 独有的 objectName（serverHeader /
+ *  stateDot / infoCardPort ...），不会串到 DVRTestTool 或
+ *  GameClient 上 —— 三个程序共用同一个 theme.qss，选择器一旦
+ *  撞名，改这边就会把那边一起改坏。
+ *
+ *  布局意图：它不是"对话框"，是常驻后台的服务端，所以做成
+ *  控制台式 —— 顶栏报身份、中间报状态、底栏报吞吐。
+ * ============================================================ */
+
+/* ---------- 顶栏 ---------- */
+QFrame#serverHeader {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                                stop:0 #1C1D21, stop:1 #131418);
+    border: none;
+    border-bottom: 1px solid #2C2E34;
+}
+
+/* 左上角那道 3px 红条：纯装饰，给顶栏一个视觉锚点。
+   和主控台顶栏用的是同一个强调红，三个程序的品牌感才连得起来。 */
+QFrame#accentBar {
+    background: #E5352B;
+    border: none;
+    border-radius: 1px;
+}
+
+QLabel#serverTitle {
+    font-size: 17px;
+    font-weight: 600;
+    color: #F2F3F5;
+    letter-spacing: 1px;
+}
+
+/* 红色小写英文副标题：和主控台的 DVR TEST BENCH、仪表盘的
+   DASH · READ-ONLY 是同一个位置、同一套字距。
+   三个窗口并排放在一起时，这一行是最能把它们认成"一套东西"的记号。 */
+QLabel#serverSubtitle {
+    font-size: 10px;
+    font-weight: 600;
+    color: #E5352B;
+    letter-spacing: 3px;
+    padding-top: 5px;
+}
+
+/* 右上角那颗胶囊：说明"我是什么、我在哪个端口"。
+   外观刻意和主控台的 boardStateLabel 保持一致 —— 都是设备/服务状态。
+   外面包了一层 badgeHolder，纯粹是为了让胶囊在 58px 高的顶栏里垂直居中：
+   uic 不支持 <item alignment>，用两个上下弹簧夹住是最省事的做法。
+   holder 必须透明，否则全局 QWidget 规则会给它刷上一层底色，
+   在渐变顶栏上盖出一块方块。 */
+QWidget#badgeHolder {
+    background: transparent;
+}
+
+QLabel#serverBadge {
+    background-color: #1E2024;
+    border: 1px solid #33363C;
+    border-radius: 12px;
+    padding: 4px 12px;
+    font-size: 11px;
+    color: #9A9DA3;
+    letter-spacing: 1px;
+}
+/* 监听失败：只有这一种情况允许顶栏出现红色，平时它必须安静 ——
+   红色在这个界面里是留给"出事了"的，多一处就贬一次值。 */
+QLabel#serverBadge[state="error"] {
+    background-color: #2A1512;
+    border: 1px solid #6E2A22;
+    color: #FF6B5E;
+}
+
+/* ---------- 中央状态区 ---------- */
+
+/* 状态圆点：12×12 的方块 + 半径 6px = 正圆。
+   用动态属性 state 切换，代码里 setProperty 后要 remember 补一次
+   unpolish/polish，否则 QSS 不会重新算。 */
+QLabel#stateDot {
+    background-color: #3A3D44;
+    border: none;
+    border-radius: 6px;
+}
+QLabel#stateDot[state="live"] {
+    background-color: #33D17A;
+}
+QLabel#stateDot[state="warn"] {
+    background-color: #E5A02B;
+}
+/* 端口没听上：这是"根本没在工作"，比"没车连上来"严重，给红色 */
+QLabel#stateDot[state="error"] {
+    background-color: #E5352B;
+}
+
+QLabel#stateTitle {
+    font-size: 22px;
+    font-weight: 600;
+    color: #F2F3F5;
+    letter-spacing: 2px;
+    padding-top: 10px;
+}
+
+QLabel#stateHint {
+    font-size: 12px;
+    color: #7A7D84;
+    letter-spacing: 1px;
+    padding-top: 6px;
+}
+
+/* ---------- 两张信息卡（端口 / 数据库） ---------- */
+QFrame#infoCardPort, QFrame#infoCardDb {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                                stop:0 #1B1C20, stop:1 #17181B);
+    border: 1px solid #2C2E34;
+    border-radius: 8px;
+}
+
+QLabel#infoKeyPort, QLabel#infoKeyDb {
+    font-size: 11px;
+    color: #7A7D84;
+    letter-spacing: 2px;
+}
+
+/* 值用等宽字形：端口号和文件名都是"要照着敲进配置里的"，
+   等宽能让数字对齐、也不容易把 0 和 O 看混。 */
+QLabel#infoValuePort, QLabel#infoValueDb {
+    font-family: "Consolas", "Cascadia Mono", monospace;
+    font-size: 17px;
+    font-weight: 600;
+    color: #F2F3F5;
+    letter-spacing: 1px;
+}
+
+/* ---------- 两条连接指示灯（座舱 / 仪表盘） ---------- */
+/* 和 SessionWindow 顶部那两个灯同色：绿=在线、灰=离线。
+   同一个概念在两个窗口里必须是同一个颜色，否则用户要重新学一遍。
+   注意这里刻意【没有】复用 dotCockpitLabel 这个名字 —— 那个名字
+   sessionwindow.ui 里已经在用，撞名的话这条规则会顺着父窗口的
+   样式表同时作用到会话窗口上。 */
+QLabel#linkCockpitLabel, QLabel#linkDashLabel {
+    background-color: #15161A;
+    border: 1px solid #2A2C32;
+    border-radius: 11px;
+    padding: 4px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #6B7280;
+    letter-spacing: 1px;
+}
+QLabel#linkCockpitLabel[online="true"],
+QLabel#linkDashLabel[online="true"] {
+    background-color: #152A20;
+    border: 1px solid #2A5540;
+    color: #33D17A;
+}
+
+/* ---------- 底栏（吞吐统计） ---------- */
+QFrame#serverFooter {
+    background: #0D0E11;
+    border: none;
+    border-top: 1px solid #2C2E34;
+}
+
+QLabel#footerRecv, QLabel#footerSaved, QLabel#footerSkip {
+    font-size: 11px;
+    color: #6E7178;
+    letter-spacing: 1px;
+}
+/* "已存"单独提亮：它是三个数字里唯一代表"数据真的落地了"的那个，
+   剩下两个都是过程量。 */
+QLabel#footerSaved {
+    color: #8FA39A;
+}
+

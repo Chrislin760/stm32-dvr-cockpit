@@ -2,13 +2,21 @@
 #include "ui_widget.h"
 #include "vehiclestatusdialog.h"
 #include "musicplayerdialog.h"
+#include "eventlog.h"
+#include "eventlogdialog.h"
+#include "reverseradardialog.h"
 #include "themehelper.h"
 #include <QDateTime>
+#include <QCloseEvent>
+#include <QEvent>
 #include <QFile>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QKeyEvent>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QScreen>
+#include <QSettings>
 #include <QSignalBlocker>
 #include <QPixmap>
 #include <QStyle>
@@ -53,6 +61,14 @@ Widget::Widget(QWidget *parent)
     sendTimer->setInterval(100);
     connect(sendTimer,&QTimer::timeout,this,&Widget::sendFrame);
 
+    // 仿真主循环【窗口一打开就转】，不等"连接服务器"。
+    //
+    // 原来是在 on_connectBtn_clicked() 里连上之后才 start()，结果是：
+    // 没连服务器时踩油门，踏板在动、速度表永远 0，看着就像"键盘坏了"；
+    // 行车日志也不会记任何东西。而仿真（算速度、判事件）和发送（TCP）
+    // 本来就是两件事，没理由捆在一起。现在连接只负责"把帧发出去"。
+    sendTimer->start();
+
     ui->ipEdit->setText("127.0.0.1");
     ui->portEdit->setText(QString::number(GAME_PORT));
 
@@ -96,7 +112,28 @@ Widget::Widget(QWidget *parent)
     ui->gearPlate->bindRadio(ui->gear4, 4);
     ui->gearPlate->bindRadio(ui->gear5, 5);
     ui->gearPlate->bindRadio(ui->gearR, 6);
-    ui->gearPlate->setActive(0);
+
+    /* 挡位牌的点击走 requestGear()，不是直接放行。
+     *
+     * bindRadio 里的 lambda 已经先把 radio 点上了才发信号，所以这里被拒时
+     * 要调 selectGear(m_gearCur) 把状态收回去 —— 用户看到的是"点了没反应，
+     * 下面提示一行红字说明为什么"，而不是"点了跳过去又被弹回来"的闪烁。 */
+    connect(ui->gearPlate, &GearPlateWidget::gearChanged,
+            this, &Widget::requestGear);
+
+    // 挡位提示的自动恢复定时器。单发，触发后把文字还原成常态说明。
+    m_hintTimer = new QTimer(this);
+    m_hintTimer->setSingleShot(true);
+    connect(m_hintTimer, &QTimer::timeout, this, &Widget::refreshGearHint);
+
+    /* 默认挂 1 挡。
+     *
+     * 这里必须用 selectGear(1) 而不是 gearPlate->setActive(1)：
+     * 本函数开头那句 ui->gear1->setChecked(true) 已经被 bindRadio 记成
+     * m_active = 1，再 setActive(0) 会把挡位反推回空挡 —— 于是"默认为 1 挡"
+     * 只写在注释里，实际启动是 N 挡，踩油门车不走。
+     * （这个坑是这次加自动挡才发现的：自动挡逻辑读到的初始挡位一直是 N。） */
+    selectGear(1);
 
     /* ---------- 方向盘：可拖 + 旋钮驱动 ----------
      * 第 7 课那个"旋转的死亡圣器"demo 的链路是
@@ -112,6 +149,15 @@ Widget::Widget(QWidget *parent)
     ui->wheelDial->setRange(-180, 180);
     ui->wheelDial->setValue(0);
     ui->wheelDial->setToolTip(QStringLiteral("转角旋钮：拖动精调，滚轮微调"));
+
+    // 转角旋钮不再显示。
+    //
+    // 方向盘本尊已经支持三路输入（鼠标拖拽 / A·D 键 / 下方五个按钮），
+    // 这个小旋钮是同一件事的第四种入口，功能完全重叠；它挤在转角文字右边
+    // 还破坏了中轴线对称 —— 一块座的视觉重心应该落在方向盘正下方。
+    // 隐藏而不是删除：wheelDial 仍参与 setValue/setRange（不影响数值一致性），
+    // 只是不再占布局空间（隐藏的控件尺寸按 0 计算，两侧弹簧自动把文字推到正中）。
+    ui->wheelDial->hide();
 
     connect(ui->steerWheel, &SteerWheelWidget::angleChanged,
             this, &Widget::onWheelDragged);
@@ -131,7 +177,7 @@ Widget::Widget(QWidget *parent)
     connect(offlineTimer, &QTimer::timeout, this, &Widget::onOfflineTimeout);
 
     refreshPortCombo();
-    ui->boardStateLabel->setText("板子未连接");
+    ui->boardStateLabel->setText("开发板未连接");
 
     // 串口热插拔扫描：1s 一次，负责刷新下拉框 + 尝试自动重连
     scanTimer = new QTimer(this);
@@ -148,6 +194,69 @@ Widget::Widget(QWidget *parent)
 
     // 4-G：车载音乐播放器。也是构造时建好但不 show。
     m_musicDlg = new MusicPlayerDialog(this);
+
+    /* ---------- 倒车雷达影像 ----------
+     * 纯 QPainter 自绘的子窗口，四个实时量（挡位/车速/转角/红外）每帧推给它。
+     * 这里连 dialogHidden()：窗口被关掉（无论用户点 × 还是 R 挡联动收回）时，
+     * 把"由 R 挡拉起"的标记清掉，否则下次切出 R 挡会对一个已关闭的窗口再 hide()。
+     */
+    m_reverseDlg = new ReverseRadarDialog(this);
+    connect(m_reverseDlg, &ReverseRadarDialog::dialogHidden, this, [this] {
+        m_reverseShownByR = false;
+    });
+
+    /* ---------- 行车日志（第6课 SQLite） ----------
+     * 数据库文件放在 exe 同目录：drive_events.db。
+     * 和 drv_music_playlist.dat 一个思路 —— 不往 AppData 里塞，
+     * 拷走整个文件夹就能带着历史记录走，演示/答辩最省事。
+     */
+    m_eventLog = new EventLog(this);
+    if (!m_eventLog->open(QStringLiteral("drive_events.db")))
+    {
+        // 打不开不影响开车，只是日志功能不可用。不弹窗打断启动流程，
+        // 用户点了"行车日志"按钮自然会看到窗口里的报错。
+        qWarning() << "[EventLog] 打开失败:" << m_eventLog->lastError();
+    }
+    m_logDlg = new EventLogDialog(m_eventLog, this);
+
+    /* ---------- 键盘驾驶（第2课事件机制） ---------- */
+    // 把三个踏板和方向盘旋钮的焦点能力关掉。
+    //
+    // 为什么：QSlider / QDial 默认吃方向键 —— 用户点一下滑块，
+    // 之后按 ← → 就变成"微调滑块"，主窗口的 keyPressEvent 根本收不到，
+    // 键盘驾驶直接失效。设成 NoFocus 之后方向键会冒泡到主窗口，
+    // 而鼠标拖动照常工作（拖动不需要焦点）。
+    for (auto *w : {static_cast<QWidget *>(ui->accSlider),
+                    static_cast<QWidget *>(ui->brakeSlider),
+                    static_cast<QWidget *>(ui->clutchSlider),
+                    static_cast<QWidget *>(ui->wheelDial)})
+    {
+        w->setFocusPolicy(Qt::NoFocus);
+    }
+
+    m_keyTimer = new QTimer(this);
+    m_keyTimer->setInterval(20);          // 50Hz
+    connect(m_keyTimer, &QTimer::timeout, this, &Widget::onKeyDriveTick);
+
+    // ★ 应用级事件过滤器：驾驶员按键在送到任何控件之前先经过这里。
+    //   没有它，焦点一旦跑到输入框 / 按钮 / 下拉框上，键盘驾驶就"时好时坏"。
+    qApp->installEventFilter(this);
+
+    // IP / 端口是窗口里仅有的两个真需要打字的控件。
+    // 输完按回车就把键盘还给方向盘 —— 否则用户在里面按 W 是在打字而不是踩油门，
+    // 而且没有任何提示，很容易以为"键盘坏了"。
+    for (QLineEdit *le : {ui->ipEdit, ui->portEdit})
+    {
+        le->setFocusPolicy(Qt::ClickFocus);   // 只能用鼠标点进去，别被 Tab 带进去
+        connect(le, &QLineEdit::returnPressed, this, [this] { setFocus(Qt::OtherFocusReason); });
+    }
+
+    // 构造里的 setFocus() 是在窗口还没 show 的时候调的，Qt 不保证它生效 ——
+    // 真正显示出来之后焦点通常落在第一个能接受焦点的子控件上（串口下拉框之类）。
+    // 键盘驾驶要的是"窗口一打开方向键就归我管"，所以 show 之后再抢一次。
+    // 用 singleShot(0) 而不是 showEvent()，是因为这里只需要抢一次初始焦点；
+    // 用户后来主动点某个输入框，让他去用输入框才是对的。
+    QTimer::singleShot(0, this, [this] { setFocus(Qt::OtherFocusReason); });
 
     // 4-A4：故障注入
     connect(m_vehicleDlg, &VehicleStatusDialog::faultRequested,
@@ -166,18 +275,35 @@ Widget::Widget(QWidget *parent)
     connect(ui->roadCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &Widget::onRoadChanged);
     // 默认干沥青（idx 0）—— m_mu 已经在头里初始化成 0.85，这里不用再设。
+
+    /* ---------- 配置回读 ----------
+     * 必须放在【所有控件都初始化完之后】：它要往 roadCombo 里按下标找文字，
+     * 而 roadCombo 的四项是本函数最后几行才 addItem 进去的。
+     * 放早了 findText 找不到，路面就会永远是默认值。
+     */
+    loadConfig();
+
+    // IP / 端口改完就存 —— 下次启动直接带出来，不用再敲一遍。
+    // 用 editingFinished（回车或失焦）而不是 textChanged，
+    // 否则敲 "127.0.0.1" 的过程中会写十几次文件。
+    for (QLineEdit *le : {ui->ipEdit, ui->portEdit})
+        connect(le, &QLineEdit::editingFinished, this, [this] { saveConfig(); });
 }
 
 Widget::~Widget()
 {
+    // 事件过滤器挂在 qApp 上，谁装谁拆 —— 不拆的话 Widget 析构后
+    // 全局对象里还留着这个指针，下一次键盘事件就是野指针。
+    qApp->removeEventFilter(this);
     delete ui;
 }
 
 void Widget::on_connectBtn_clicked()
 {
-    if(sendTimer->isActive())
+    // 这里只负责 TCP 连接，不再管仿真定时器 —— 仿真窗口一打开就在跑。
+    // 所以判断"现在是连着还是断着"要看 socket 的状态，不能再看 sendTimer。
+    if (socket->state() == QAbstractSocket::ConnectedState)
     {
-        sendTimer->stop();
         socket->disconnectFromHost();
         ui->connectBtn->setText("连接服务器");
         return;
@@ -189,12 +315,15 @@ void Widget::on_connectBtn_clicked()
         QMessageBox::warning(this,"连接失败",socket->errorString());
         return;
     }
-    sendTimer->start();
     ui->connectBtn->setText("断开");
 }
 
 void Widget::readState(CarFrame& f)
 {
+    // 自动挡要先算：它决定这一帧挂几挡，后面所有动力计算都依赖 f.gear。
+    // 放在最前面，读挡位那几行才能读到刚切过去的挡。
+    updateAutoGear();
+
     f.acc=ui->accSlider->value();
     f.brake=ui->brakeSlider->value();
     f.clutch=ui->clutchSlider->value();
@@ -205,6 +334,36 @@ void Widget::readState(CarFrame& f)
     // 最后还要过一遍 normalizeCarLights() 才写进协议帧。
     CarLights L = m_vehicleDlg->readUi();
 
+    /* ---- 手刹连锁：车没停稳，手刹拉不住 ----
+     *
+     * 真车的手刹是机械/电子驻车，车轮还在高速转的时候硬拉，轻则拉不住
+     * 弹回去，重则手刹线绷断或者后轮抱死甩尾。这里按车速分两档处理：
+     *
+     *   · 5 km/h 以下：正常驻车，交给后面的动力学算；
+     *   · 5~40 km/h：拉不住，杠杆自己弹回去，只给提示；
+     *   · 40 km/h 以上：弹回去之外还判一次甩尾事故（这一档原来是直接
+     *     判事故、不弹杠杆，用户看到的是"手刹明明拉着车却失控了"，
+     *     现在把手刹也收回去，行为和提示才对得上）。
+     *
+     * 判"刚拉起"要看上升沿：手刹已经拉着的时候不能每帧都弹一次。
+     */
+    if (L.handbrake && !m_handbrakePrev)
+    {
+        if (m_speed > 40.0)
+        {
+            m_vehicleDlg->setHandbrake(false);
+            L.handbrake = false;
+            beginFault(QStringLiteral("高速拉手刹 → 后轮抱死甩尾失控"));
+        }
+        else if (m_speed > 5.0)
+        {
+            m_vehicleDlg->setHandbrake(false);
+            L.handbrake = false;
+            showGearHint(QStringLiteral("车辆未停稳，手刹拉不住"), true);
+        }
+    }
+    m_handbrakePrev = L.handbrake;
+
     //挡位
     if(ui->gear1->isChecked()) f.gear=1;
     else if(ui->gear2->isChecked()) f.gear=2;
@@ -213,6 +372,8 @@ void Widget::readState(CarFrame& f)
     else if(ui->gear5->isChecked()) f.gear=5;
     else if(ui->gearR->isChecked()) f.gear=6;
     else f.gear=0;
+
+    m_gearCur = f.gear;
 
     // ---- 板子接管：方向盘 / 油门 / 转向灯 ----
     if (boardOnline)
@@ -253,20 +414,13 @@ void Widget::readState(CarFrame& f)
     // 只在非故障态触发，避免递归。原因写进 m_faultReason 给界面提示用。
     if (!m_faultActive)
     {
-        if (L.handbrake && m_speed > 40.0)
+        // 手刹那一路已经搬到上面"手刹连锁"里去了 —— 那里要先把杠杆弹回去
+        // 再判事故，顺序不能倒。这里只剩低附着路面的两种。
+        if (m_mu < 0.6 && m_speed > 60.0 && (m_panicBrake || m_hardSteer))
         {
-            m_faultActive = true;
-            m_faultReason = QStringLiteral("高速拉手刹 → 后轮抱死甩尾失控");
-            m_faultTimer->start();
-        }
-        else if (m_mu < 0.6 && m_speed > 60.0 && (m_panicBrake || m_hardSteer))
-        {
-            m_faultActive = true;
-            if (m_panicBrake)
-                m_faultReason = QStringLiteral("湿滑路面高速急刹 → 轮胎抱死失控");
-            else
-                m_faultReason = QStringLiteral("湿滑路面高速猛打方向 → 甩尾失控");
-            m_faultTimer->start();
+            beginFault(m_panicBrake
+                           ? QStringLiteral("湿滑路面高速急刹 → 轮胎抱死失控")
+                           : QStringLiteral("湿滑路面高速猛打方向 → 甩尾失控"));
         }
     }
 
@@ -366,8 +520,12 @@ void Widget::readState(CarFrame& f)
  *  │ 手刹：额外 15，并且【切断动力】—— 拉着手刹踩油门车不走     │
  *  └──────────────────────────────────────────────────────────┘
  *
- *  ⚠ 参数是按"1.6L 家用车"调的手感，不是精确物理仿真。
+ *  ⚠ 参数是按"运动型紧凑车 + 演示节奏"调的，不是精确物理仿真。
  *    真要严谨得建发动机万有特性曲线 MAP，那是另一个量级的工作。
+ *    加速度比真车放大了约 2 倍：真实 1.6L 自吸 0-100 要 12 秒，
+ *    现场演示时没人愿意对着屏幕等 12 秒，所以按"想让人看清、
+ *    又不至于假到一眼看出"的节奏定在 6~7 秒。极速仍然受档位限制，
+ *    齿比关系（低档猛、高档肉）也保留了。
  * ================================================================== */
 
 namespace {
@@ -380,20 +538,25 @@ struct GearSpec {
 };
 
 // 下标就是协议里的 gear 值：0=空挡，1~5=前进挡，6=倒挡
+//
+// 注意 1~3 档的 aMax 都写成 18，不是偷懒：18 正好是干沥青上
+// "前驱车 60% 载荷 × μ0.85 × g"能传下去的上限（见下面 aDrive 的 μ 限制），
+// 再大的扭矩也只会变成轮胎打滑。湿滑/雪地/冰面会更低 —— 这就是
+// 为什么低附着路面起步肉，物理上是对的。
 const GearSpec kGears[7] = {
     //  aMax   power   vmax
     {  0.0,    0.0,    0.0},   // 0 空挡：动力完全断开
-    { 10.0,  600.0,   45.0},   // 1 档：最猛，极速最低
-    {  8.0,  600.0,   75.0},   // 2 档
-    {  6.5,  620.0,  105.0},   // 3 档
-    {  5.0,  680.0,  140.0},   // 4 档
-    {  4.5,  750.0,  180.0},   // 5 档：最肉，能到 180
-    {  3.0,  200.0,   25.0},   // 6 倒挡：倒车必须慢，极速 25
+    { 18.0,  700.0,   45.0},   // 1 档：最猛，极速最低
+    { 18.0, 1100.0,   75.0},   // 2 档
+    { 18.0, 1500.0,  105.0},   // 3 档
+    { 17.0, 1900.0,  140.0},   // 4 档
+    { 16.0, 2400.0,  180.0},   // 5 档：最肉，能到 180
+    {  6.0,  150.0,   25.0},   // 6 倒挡：倒车必须慢，极速 25
 };
 
 const double kRollResist   = 0.35;    // 滚动阻力 km/h/s
 const double kAeroK        = 1.0e-4;  // 空气阻力：a = k * v²
-const double kEngineBrake  = 3.0;     // 松油门时的发动机制动 km/h/s
+const double kEngineBrake  = 5.0;     // 松油门时的发动机制动 km/h/s（和动力一起放大）
 // 4-F 起，脚刹改成"非线性踏板 + 抓地力上限 + ABS"，原来的 kBrakeMax(28) 不再适用：
 //   满刹请求 = pow(1,1.5)*34 ≈ 34，干沥青抓地力上限 μ·g ≈ 30，ABS 压到 30*0.93 ≈ 28。
 //   数值上跟原来的 28 接近，但语义完全不同 —— 现在是"被轮胎上限卡住"，不是"踏板最大就这么多"。
@@ -450,6 +613,13 @@ void Widget::updateDynamics(CarFrame& f, double dt)
         // 这是真实现象，不是 bug。
         if (powerPath && throttle < 0.01)
             aResist += kEngineBrake;
+
+        // 超转拖拽：挂着低档跑高速（比如 1 档溜到 150），真车这时候
+        // 发动机早被车轮拖到红线断油了，减速感非常明显。
+        // 没有这一项的话，从 5 档降到 1 档只会被风阻慢慢拖下来，
+        // 看着像"档位没生效"。系数按"超得越多拖得越狠"给。
+        if (powerPath && v > g.vmax)
+            aResist += (v - g.vmax) * 0.8;
     }
 
     // ---------- 4. 制动（4-F：非线性踏板 + 抓地力 + ABS）----------
@@ -498,12 +668,22 @@ void Widget::sendFrame()
 {
     CarFrame f;
     readState(f);
+
+    // 事件落库（第6课 SQLite）。
+    // 放在 readState 之后：这一帧的速度/方向盘/刹车/路面μ 都已经算完了，
+    // 记进去的才是"车当时真正的状态"，而不是用户的意图。
+    checkEvents(f);
+
     if (board && board->isOpen())
         board->sendDownlink(f);
     // 发送必须用 packFrame（带 4 字节长度前缀），不能再用 serializeFrame 裸帧。
     // 原因见 common/protocol.h 里"帧封装"那段：TCP 没有消息边界，
     // 裸帧发出去对面没法判断一帧到哪里结束，一旦粘包就丢数据。
-    socket->write(packFrame(f));
+    //
+    // 没连服务器也要照常算物理、刷界面、写日志，只是不发包 ——
+    // 未连接时 write() 会失败并把 socket 置成错误态，所以先看一眼状态。
+    if (socket->state() == QAbstractSocket::ConnectedState)
+        socket->write(packFrame(f));
 
     /* ---------- 4-A 皮肤：把这一帧的数据喂给三个可视化控件 ---------- */
     ui->speedLabel->setText(QString("%1 km/h").arg(f.speed, 0, 'f', 1));
@@ -531,11 +711,6 @@ void Widget::sendFrame()
     {
         ui->faultBar->setVisible(false);
     }
-
-    // 4-G+：把车速推给音乐窗口做 SDVC（车速越高音量补得越多）。
-    // 只在窗口可见时推，关着就跳过 —— 它自己会在打开时重新同步。
-    if (m_musicDlg && m_musicDlg->isVisible())
-        m_musicDlg->setVehicleSpeed(m_speed);
 
     // 车身状态在独立面板里画。这里喂的是 f（已经被 boardState 覆盖过的"生效值"），
     // 不是复选框的原值 —— 板子在线时灯是板子说了算的，车身图必须跟板子走。
@@ -569,6 +744,9 @@ void Widget::sendFrame()
         QSignalBlocker block(ui->wheelDial);   // 只显示，不触发 valueChanged
         ui->wheelDial->setValue(f.wheel);
     }
+
+    // 倒车雷达影像：同步四路实时量 + 处理"挂 R 挡自动弹出"
+    syncReverseRadar(f);
 
     // 老师那版顶上显示的是一个裸 Unix 时间戳（1793270428），
     // 可读性太差。这里两个都给：人能读的时间 + 机器用的时间戳。
@@ -611,11 +789,11 @@ void Widget::setSteerInputEnabled(bool on)
     if (!on)
     {
         ui->steerWheel->setToolTip(
-            QStringLiteral("方向盘正由板子接管，断开板子后才能手动操作"));
+            QStringLiteral("方向盘正由开发板接管，断开连接后才能手动操作"));
         ui->wheelDial->setToolTip(
-            QStringLiteral("方向盘正由板子接管，断开板子后才能手动操作"));
+            QStringLiteral("方向盘正由开发板接管，断开连接后才能手动操作"));
         ui->accSlider->setToolTip(
-            QStringLiteral("油门正由板子上的编码器接管，断开板子后才能手动操作"));
+            QStringLiteral("油门正由开发板上的编码器接管，断开连接后才能手动操作"));
     }
     else
     {
@@ -703,7 +881,7 @@ void Widget::onScanTimeout()
     {
         if (board->openPort(m_lastPort))
         {
-            ui->portOpenBtn->setText("断开板子");
+            ui->portOpenBtn->setText("断开开发板");
             ui->boardStateLabel->setText("已重连 " + m_lastPort + "，等待数据...");
         }
     }
@@ -718,9 +896,10 @@ void Widget::on_portOpenBtn_clicked()
         offlineTimer->stop();
         boardOnline = false;
         m_autoReconnect = false;        // ★ 用户主动断开：明确表示"我不要它自己回来"
-        ui->portOpenBtn->setText("连接板子");
-        ui->boardStateLabel->setText("板子未连接");
+        ui->portOpenBtn->setText("连接开发板");
+        ui->boardStateLabel->setText("开发板未连接");
         setSteerInputEnabled(true);     // 方向盘还给用户
+        resetSensorUi();
         return;
     }
 
@@ -741,8 +920,8 @@ void Widget::on_portOpenBtn_clicked()
     m_lastPort      = name;            // ★ 记住这个端口，拔了再插时用它重连
     m_autoReconnect = true;            // ★ 用户主动连的，允许自动重连
 
-    ui->portOpenBtn->setText("断开板子");
-    ui->boardStateLabel->setText("等待板子数据...");
+    ui->portOpenBtn->setText("断开开发板");
+    ui->boardStateLabel->setText("等待开发板数据...");
 }
 void Widget::onBoardStateReady(const BoardState &state)
 {
@@ -752,18 +931,82 @@ void Widget::onBoardStateReady(const BoardState &state)
     if (!boardOnline)                      // 只在"离线 → 在线"这一刻刷 UI，避免 10Hz 无谓重绘
     {
         boardOnline = true;
-        ui->boardStateLabel->setText("板子已连接 " + board->portName());
+        ui->boardStateLabel->setText("开发板已连接 " + board->portName());
         setSteerInputEnabled(false);       // 方向盘交给板子：按钮变暗、拖不动
     }
+
+    updateSensorUi(state);
+}
+
+void Widget::updateSensorUi(const BoardState &s)
+{
+    /* 板载传感器显示。
+     *
+     * 两条原则：
+     *   1) 只在【文本真的变了】才 setText —— 这函数是 10Hz 调用的，
+     *      每次都 setText 会让 QLabel 反复 relayout，白耗 CPU。
+     *   2) 雷达的颜色只在状态翻转时才 polish —— QSS 的 dynamic property
+     *      改了不会自动重绘，必须 unpolish/polish 一次；但每帧都做就太重了。
+     */
+    if (!s.hasSensor)
+    {
+        // 老固件（5 段报文）没这两个字段，显示"--"比显示 0.0℃ 诚实
+        if (ui->tempLabel->text() != QStringLiteral("车内 --.-℃"))
+            ui->tempLabel->setText(QStringLiteral("车内 --.-℃"));
+        setRadarAlert(false, QStringLiteral("雷达 --"));
+        return;
+    }
+
+    // 温度：0.1℃ 的分辨率，x10 存的是整数，这里除回来
+    const int t = s.tempX10;
+    const QString tempText = QStringLiteral("车内 %1%2.%3℃")
+                                 .arg(t < 0 ? QStringLiteral("-") : QString())
+                                 .arg(qAbs(t) / 10)
+                                 .arg(qAbs(t) % 10);
+    if (ui->tempLabel->text() != tempText)
+        ui->tempLabel->setText(tempText);
+
+    setRadarAlert(s.irNear,
+                  s.irNear ? QStringLiteral("雷达 近！") : QStringLiteral("雷达 安全"));
+}
+
+void Widget::setRadarAlert(bool on, const QString &text)
+{
+    const bool was = ui->radarLabel->property("alert").toBool();
+    if (ui->radarLabel->text() != text)
+        ui->radarLabel->setText(text);
+
+    if (was == on)
+        return;
+
+    // 动态属性变了要手动重刷样式，否则 QSS 里 [alert="true"] 那条不生效
+    ui->radarLabel->setProperty("alert", on);
+    ui->radarLabel->style()->unpolish(ui->radarLabel);
+    ui->radarLabel->style()->polish(ui->radarLabel);
+}
+
+void Widget::resetSensorUi()
+{
+    // 板子没了就别再显示上一次的读数，否则界面上会留一个
+    // "永远 26.5℃"的假温度 —— 比不显示更误导。
+    if (ui->tempLabel->text() != QStringLiteral("车内 --.-℃"))
+        ui->tempLabel->setText(QStringLiteral("车内 --.-℃"));
+    setRadarAlert(false, QStringLiteral("雷达 --"));
+
+    // 喇叭也归板子管：板子断了就别让"鸣笛中"的提示一直挂着。
+    // （固件那边有 1 秒收声保护，这里只是把界面状态对齐。）
+    if (m_kHorn)
+        setHorn(false);
 }
 
 void Widget::onBoardDisconnected()
 {
     offlineTimer->stop();
     boardOnline = false;
-    ui->portOpenBtn->setText("连接板子");
-    ui->boardStateLabel->setText("板子未连接");
+    ui->portOpenBtn->setText("连接开发板");
+    ui->boardStateLabel->setText("开发板未连接");
     setSteerInputEnabled(true);            // 手动断开 → 方向盘还给用户
+    resetSensorUi();
 }
 
 void Widget::onOfflineTimeout()
@@ -771,8 +1014,9 @@ void Widget::onOfflineTimeout()
     // 800ms 内没有新的板子数据，判定离线，回退到模拟器 UI 输入
     boardOnline = false;
     offlineTimer->stop();
-    ui->boardStateLabel->setText("板子未连接");
+    ui->boardStateLabel->setText("开发板未连接");
     setSteerInputEnabled(true);            // 超时回退 → 方向盘还给用户
+    resetSensorUi();
     // 注意：这里【不要】动 m_autoReconnect —— 这是意外掉线，用户没要求断开，
     // 所以保持 true，等板子回来时自动重连。只有用户点"断开板子"才置 false。
 }
@@ -841,14 +1085,50 @@ void Widget::on_btn_openMusic_clicked()
     m_musicDlg->show();
     m_musicDlg->raise();
     m_musicDlg->activateWindow();
-
-    // 立刻同步一次当前车速，不然要等下一个 100ms 帧才开始补偿
-    m_musicDlg->setVehicleSpeed(m_speed);
 }
 
 // ------------------------------------------------------------------
 //  4-A4：模拟发生故障
 // ------------------------------------------------------------------
+
+void Widget::beginFault(const QString &reason)
+{
+    m_faultActive = true;
+    m_faultReason = reason;
+    m_faultTimer->start();     // 3 秒后 clearVehicleFault()
+    showFaultDialog();
+}
+
+void Widget::showFaultDialog()
+{
+    // 上一次的框还开着（手动连点按钮）→ 先关掉，避免弹一堆叠在一起。
+    if (m_faultBox)
+        m_faultBox->close();
+
+    auto *box = new QMessageBox(this);
+    box->setIcon(QMessageBox::Warning);
+    box->setWindowTitle(QStringLiteral("车辆失控"));
+    box->setText(QStringLiteral("车辆已失控"));
+    box->setInformativeText(m_faultReason
+                            + QStringLiteral("\n\n双闪已点亮、刹车已到底，3 秒后自动恢复。"));
+    box->setStandardButtons(QMessageBox::NoButton);
+    box->addButton(QStringLiteral("知道了"), QMessageBox::AcceptRole);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setWindowModality(Qt::WindowModal);
+    applyTheme(box);           // 子窗口不继承主窗口样式，否则弹出个白底框
+
+    /* ★ 用 open() 而不是 exec()。
+     *
+     * exec() 会开一个【局部事件循环】把调用者卡在这儿 —— 弹窗是 10Hz
+     * 的 sendFrame() 里触发的，一卡就整条仿真管线停住：车速不再积分、
+     * 仪表不再刷新、3 秒后自动恢复的定时器也进不来。
+     *
+     * open() 只是把对话框 show 出来并设成窗口模态（挡住主窗口输入，
+     * 但事件循环照常转），本函数立刻返回。模态该有的"必须先处理弹窗"
+     * 语义一点没丢，只是不阻塞程序。 */
+    box->open();
+    m_faultBox = box;
+}
 
 void Widget::onVehicleFaultRequested()
 {
@@ -858,9 +1138,7 @@ void Widget::onVehicleFaultRequested()
     //
     // 为什么是 3 秒：短了看不及，长了演示要干等。而且 3 秒正好够速度从
     // 60 km/h 掉到 0（刹车 100 时每帧 -3，10Hz 就是 -30/s）。
-    m_faultActive = true;
-    m_faultReason = QStringLiteral("手动注入故障（车身面板触发）");
-    m_faultTimer->start();
+    beginFault(QStringLiteral("手动注入故障（车身面板触发）"));
 
     // 立刻刷新一次，别等下一个 100ms 才看到车亮起来
     sendFrame();
@@ -870,6 +1148,12 @@ void Widget::clearVehicleFault()
 {
     m_faultActive = false;
     m_faultReason.clear();
+
+    // 故障恢复，警示框也一起收掉 —— 用户可能还没点"知道了"。
+    // m_faultBox 是 QPointer：用户自己点过"知道了"的话它已经是空的了。
+    if (m_faultBox)
+        m_faultBox->close();
+
     sendFrame();   // 这一帧会把 faultBar 隐藏掉
 }
 
@@ -888,6 +1172,20 @@ void Widget::onRoadChanged(int idx)
     const double mu = ui->roadCombo->itemData(idx).toDouble();
     if (mu > 0.0)
         m_mu = mu;
+
+    // 路面切换也记一条。
+    // 为什么这个不需要边沿检测：它是"用户点了下拉框"这种离散动作，
+    // 一次点击只触发一次，本来就不会连发。
+    // 之所以要记：以后翻日志看到"某次急刹发生在积雪路面"，
+    // 才知道当时为什么刹不住 —— 没有这一条，事故记录就少了上下文。
+    if (m_eventLog && m_eventLog->isOpen())
+        m_eventLog->append(QStringLiteral("ROAD"), m_speed, wheel,
+                           ui->brakeSlider->value(), m_mu,
+                           QStringLiteral("路面切换为 %1（附着系数 %2）")
+                               .arg(ui->roadCombo->currentText())
+                               .arg(m_mu, 0, 'f', 2));
+
+    saveConfig();      // 下次启动还是这条路
 }
 
 // ------------------------------------------------------------------
@@ -908,4 +1206,745 @@ void Widget::on_rightHardBtn_clicked()
     if (boardOnline) return;
     wheel = qBound(-180, wheel + 90, 180);
     syncWheelUi();
+}
+
+/* ==================================================================
+ *  行车日志（第 6 课 SQLite）
+ * ================================================================== */
+
+void Widget::checkEvents(const CarFrame &f)
+{
+    if (!m_eventLog || !m_eventLog->isOpen())
+        return;
+
+    // ★ 全部用"上升沿"判断：只有【上一帧假 → 这一帧真】才写一条。
+    //   否则 10Hz 的 sendFrame 会把一次 3 秒的事故刷成 30 条重复记录。
+    //   这和 readState() 里判急刹/猛打是同一个思路：看变化，不看状态。
+
+    // ① 失控事故 —— 最重的一条，detail 直接写事故原因
+    const bool accident = m_faultActive;
+    if (accident && !m_evAccident)
+        m_eventLog->append(QStringLiteral("ACCIDENT"), f.speed, f.wheel, f.brake,
+                           m_mu, m_faultReason);
+    m_evAccident = accident;
+
+    // ② 急刹 —— 踏板变化率 > 120%/s 且已踩过 70%
+    if (m_panicBrake && !m_evPanic)
+        m_eventLog->append(QStringLiteral("PANIC"), f.speed, f.wheel, f.brake, m_mu,
+                           QStringLiteral("刹车踩到 %1%，速率 %2%/s")
+                               .arg(f.brake).arg(qRound(m_brakeRate)));
+    m_evPanic = m_panicBrake;
+
+    // ③ 猛打方向 —— 帧间角度变化 > 60°
+    if (m_hardSteer && !m_evHardSteer)
+        m_eventLog->append(QStringLiteral("HARDSTEER"), f.speed, f.wheel, f.brake, m_mu,
+                           QStringLiteral("方向盘打到 %1°（帧间变化超过 60°）")
+                               .arg(f.wheel));
+    m_evHardSteer = m_hardSteer;
+
+    // ④ 超速 —— 上 120 km/h 记一次，掉下来再上去才记第二次
+    const bool over = (f.speed > 120.0);
+    if (over && !m_evOverSpeed)
+        m_eventLog->append(QStringLiteral("OVERSPEED"), f.speed, f.wheel, f.brake, m_mu,
+                           QStringLiteral("车速 %1 km/h，超过 120 限速")
+                               .arg(f.speed, 0, 'f', 1));
+    m_evOverSpeed = over;
+
+    // ⑤ 行驶中开门 —— 停着开门是正常操作，>5 km/h 才叫危险
+    const bool doorOpen = (f.doorFL || f.doorFR || f.doorRL || f.doorRR)
+                          && f.speed > 5.0;
+    if (doorOpen && !m_evDoorOpen) {
+        QStringList which;
+        if (f.doorFL) which << QStringLiteral("左前");
+        if (f.doorFR) which << QStringLiteral("右前");
+        if (f.doorRL) which << QStringLiteral("左后");
+        if (f.doorRR) which << QStringLiteral("右后");
+        m_eventLog->append(QStringLiteral("DOOR"), f.speed, f.wheel, f.brake, m_mu,
+                           QStringLiteral("%1 车门在行驶中打开").arg(which.join("/")));
+    }
+    m_evDoorOpen = doorOpen;
+
+    // ⑥ 行驶中未系安全带 —— 法规口径 20 km/h 起提醒
+    const bool noBelt = !(f.beltFL && f.beltFR && f.beltRL && f.beltRR)
+                        && f.speed > 20.0;
+    if (noBelt && !m_evNoBelt)
+        m_eventLog->append(QStringLiteral("BELT"), f.speed, f.wheel, f.brake, m_mu,
+                           QStringLiteral("车速 %1 km/h 仍有乘员未系安全带")
+                               .arg(f.speed, 0, 'f', 1));
+    m_evNoBelt = noBelt;
+}
+
+void Widget::on_btn_openLog_clicked()
+{
+    // 和车身面板 / 音乐窗口同一套摆放逻辑：贴着主窗口右边，放不下就居中。
+    if (!m_logDlg->isVisible())
+    {
+        QRect avail = screen() ? screen()->availableGeometry() : QRect(0, 0, 1920, 1080);
+        int x = geometry().right() + 12;
+        int y = geometry().top() + 40;
+
+        if (x + m_logDlg->width() > avail.right())
+        {
+            x = geometry().center().x() - m_logDlg->width() / 2;
+            y = geometry().center().y() - m_logDlg->height() / 2;
+        }
+        x = qBound(avail.left(), x, qMax(avail.left(), avail.right() - m_logDlg->width()));
+        y = qBound(avail.top(),  y, qMax(avail.top(),  avail.bottom() - m_logDlg->height()));
+
+        m_logDlg->move(x, y);
+    }
+
+    // 打开前先刷一次 —— 用户可能刚跑完一次事故才想起来看
+    m_logDlg->reload();
+    m_logDlg->show();
+    m_logDlg->raise();
+    m_logDlg->activateWindow();
+}
+
+// ------------------------------------------------------------------
+//  倒车雷达影像
+// ------------------------------------------------------------------
+
+void Widget::on_btn_openReverseRadar_clicked()
+{
+    // 同样是 show() 非模态：倒车影像要能一边看一边挂挡、打方向。
+    if (!m_reverseDlg->isVisible())
+    {
+        QRect avail = screen() ? screen()->availableGeometry() : QRect(0, 0, 1920, 1080);
+
+        // 倒车影像比较宽，优先放主窗口正下方；下方放不下就居中。
+        int x = geometry().center().x() - m_reverseDlg->width() / 2;
+        int y = geometry().bottom() + 10;
+
+        if (y + m_reverseDlg->height() > avail.bottom())
+            y = geometry().center().y() - m_reverseDlg->height() / 2;
+
+        x = qBound(avail.left(), x, qMax(avail.left(), avail.right() - m_reverseDlg->width()));
+        y = qBound(avail.top(),  y, qMax(avail.top(),  avail.bottom() - m_reverseDlg->height()));
+
+        m_reverseDlg->move(x, y);
+    }
+
+    // 手动打开的不计入"R 挡拉起"，这样用户切出 R 挡时它不会被自动关掉。
+    m_reverseShownByR = false;
+
+    m_reverseDlg->show();
+    m_reverseDlg->raise();
+    m_reverseDlg->activateWindow();
+}
+
+void Widget::syncReverseRadar(const CarFrame &f)
+{
+    /* 红外读数只在板子在线时才可信。
+     *
+     * 板子没接的时候，BoardState 里那个 irNear 是上一次的残值（甚至是初始的
+     * false）—— 直接拿来用就会出现"明明没装传感器却一直显示后方安全"，
+     * 这比不显示更误导。所以离线时传 sensorOnline = false，让窗口显示 "--"。 */
+    const bool radarNear    = boardOnline && boardState.irNear;
+    const bool sensorOnline = boardOnline && boardState.hasSensor;
+
+    /* ---------- 挂 R 挡自动弹出 / 自动关闭 ----------
+     *
+     * 只在【挡位发生变化】的那一帧动作，不是每帧都判断 —— 否则用户在 R 挡里
+     * 手动关掉窗口，100ms 后又会被弹出来，变成关不掉的窗口。
+     */
+    const bool inR = (f.gear == 6);
+
+    if (inR && !m_gearWasR)
+    {
+        if (m_reverseDlg->autoShowOnR())
+        {
+            /* 只有"这一下是我们自己拉起来的"才记归属。
+             *
+             * 如果窗口本来就开着（用户刚手动点过按钮），这里就不能改标记 ——
+             * 否则切出 R 挡时会把他手动打开的窗口一起收走，等于抢操作权。 */
+            if (!m_reverseDlg->isVisible())
+            {
+                QRect avail = screen() ? screen()->availableGeometry() : QRect(0, 0, 1920, 1080);
+                int x = geometry().center().x() - m_reverseDlg->width() / 2;
+                int y = geometry().bottom() + 10;
+                if (y + m_reverseDlg->height() > avail.bottom())
+                    y = geometry().center().y() - m_reverseDlg->height() / 2;
+                x = qBound(avail.left(), x, qMax(avail.left(), avail.right() - m_reverseDlg->width()));
+                y = qBound(avail.top(),  y, qMax(avail.top(),  avail.bottom() - m_reverseDlg->height()));
+                m_reverseDlg->move(x, y);
+
+                m_reverseDlg->show();
+                m_reverseDlg->raise();
+                m_reverseShownByR = true;
+            }
+        }
+    }
+    else if (!inR && m_gearWasR)
+    {
+        // 只在"是 R 挡拉起来的"前提下才收回，手动打开的窗口归用户自己管
+        if (m_reverseShownByR && m_reverseDlg->autoShowOnR())
+            m_reverseDlg->hide();
+        m_reverseShownByR = false;
+    }
+
+    m_gearWasR = inR;
+
+    /* 每帧都推一次，不管窗口开没开。
+     *
+     * 这样"点按钮打开"的头一帧就是最新数据，而不是 100ms 前的旧画面。
+     * 隐藏状态下 update() 是空操作，代价只有四个成员赋值。 */
+    m_reverseDlg->syncState(f.gear, f.speed, f.wheel, radarNear, sensorOnline);
+}
+
+/* ==================================================================
+ *  键盘驾驶（第 2 课 事件机制）
+ * ================================================================== */
+
+/* 白名单：只有这些键会被 eventFilter 从控件手里抢走。
+ * 不能无条件拦截，否则 Tab 导航、输入法、Ctrl+C 这些全都废了。 */
+bool Widget::isDriveKey(int key)
+{
+    switch (key)
+    {
+    case Qt::Key_W: case Qt::Key_S: case Qt::Key_A: case Qt::Key_D:
+    case Qt::Key_Up: case Qt::Key_Down: case Qt::Key_Left: case Qt::Key_Right:
+    case Qt::Key_X: case Qt::Key_Z: case Qt::Key_Space:
+    case Qt::Key_0: case Qt::Key_1: case Qt::Key_2: case Qt::Key_3:
+    case Qt::Key_4: case Qt::Key_5: case Qt::Key_R:
+    case Qt::Key_H:
+    case Qt::Key_F1: case Qt::Key_Escape:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool Widget::eventFilter(QObject *obj, QEvent *ev)
+{
+    /* ---- 鼠标一碰控件，就把对应的量从键盘手里收回 ----
+     *
+     * 否则会出现"我和键盘抢方向盘"：用户用鼠标把油门拖到 40%，
+     * 键盘那套回位逻辑还惦记着"这个值是我写的"，20ms 后给他退回去。
+     * 按下鼠标 = 我接管，这是最符合直觉的约定。 */
+    if (ev->type() == QEvent::MouseButtonPress)
+    {
+        if (obj == ui->accSlider)                              m_kbAcc   = false;
+        if (obj == ui->brakeSlider)                            m_kbBrake = false;
+        if (obj == ui->wheelDial || obj == ui->steerWheel)     m_kbWheel = false;
+    }
+
+    /* ---- 驾驶键：在主窗口激活的前提下，先斩后奏 ---- */
+    if ((ev->type() == QEvent::KeyPress || ev->type() == QEvent::KeyRelease)
+        && isActiveWindow())
+    {
+        QKeyEvent *ke = static_cast<QKeyEvent *>(ev);
+
+        // 文本输入框里不抢：用户真的在输 IP，W 就得是字母 W。
+        // （输完按回车会把焦点还给主窗口，见构造函数里的 returnPressed。）
+        const bool typing = qobject_cast<QLineEdit *>(obj) != nullptr;
+
+        if (!typing && isDriveKey(ke->key()))
+        {
+            if (ev->type() == QEvent::KeyPress) keyPressEvent(ke);
+            else                                keyReleaseEvent(ke);
+            return true;   // 吞掉，别让按钮把空格当点击、别让下拉框吃方向键
+        }
+    }
+
+    return QWidget::eventFilter(obj, ev);
+}
+
+void Widget::changeEvent(QEvent *ev)
+{
+    /* 窗口失去激活（Alt+Tab、点开子窗口、弹了消息框）时，
+     * 后面的 keyRelease 根本不会送到这里 —— 焦点已经不在本窗口了。
+     * 结果 m_kAcc 永远停在 true：定时器一直跑、油门卡在 100%，
+     * 回来再按什么键都像"失灵"。所以这里主动把键松开。
+     *
+     * 注意只清"按键状态"，不清 m_kbXxx —— 留着它，踏板会在定时器里
+     * 自己慢慢回位到 0，跟真的松脚一样。 */
+    if (ev->type() == QEvent::ActivationChange && !isActiveWindow())
+        releaseDriveKeys();
+
+    QWidget::changeEvent(ev);
+}
+
+void Widget::releaseDriveKeys()
+{
+    const bool hadKey = m_kAcc || m_kBrake || m_kLeft || m_kRight
+                        || m_kHandbrake || m_kHorn;
+    if (!hadKey)
+        return;
+
+    m_kAcc = m_kBrake = m_kLeft = m_kRight = false;
+
+    if (m_kHandbrake)
+    {
+        m_kHandbrake = false;
+        if (m_vehicleDlg)                     // 键盘拉的手刹，键盘负责放下
+            m_vehicleDlg->setHandbrake(false);
+    }
+    if (m_kHorn)
+        setHorn(false);                       // 切走窗口必须收声，不能一直鸣笛
+
+    updateKeyTimer();   // 若还有踏板要回位，定时器会继续跑到回位结束
+}
+
+void Widget::setHorn(bool on)
+{
+    if (m_kHorn == on)
+        return;
+
+    m_kHorn = on;
+    // 只改 BoardLink 里的状态，真正的字节由下一次 sendDownlink()（10Hz）带出去。
+    // 最多延迟 100ms，人感觉不到；这样做的好处是喇叭和灯光走同一条路，
+    // 不用为它单独开一条"立即发送"的旁路。
+    board->setHorn(on);
+    ui->hornLabel->setVisible(on);
+}
+
+void Widget::updateKeyTimer()
+{
+    // 有任意驾驶键按着，或者有踏板/方向盘正在自动回位，就得继续跑。
+    //
+    // 为什么不一直跑：定时器一直开着的话，用户用鼠标把油门拖到 40%，
+    // 松手后 20ms 定时器又会按"当前状态"去写滑块 —— 现在虽然
+    // 只在需要时才写，但停掉更省心，也省 CPU。
+    const bool any = m_kAcc || m_kBrake || m_kLeft || m_kRight
+                     || m_kbAcc || m_kbBrake || m_kbWheel;
+    if (any && !m_keyTimer->isActive())
+        m_keyTimer->start();
+    else if (!any && m_keyTimer->isActive())
+        m_keyTimer->stop();
+}
+
+void Widget::selectGear(int idx)
+{
+    switch (idx)
+    {
+    case 0: ui->gearN->setChecked(true); break;
+    case 1: ui->gear1->setChecked(true); break;
+    case 2: ui->gear2->setChecked(true); break;
+    case 3: ui->gear3->setChecked(true); break;
+    case 4: ui->gear4->setChecked(true); break;
+    case 5: ui->gear5->setChecked(true); break;
+    case 6: ui->gearR->setChecked(true); break;
+    default: return;
+    }
+    // 界面上的挡位底板跟着亮 —— radio 是隐藏的，只负责存状态
+    ui->gearPlate->setActive(idx);
+
+    m_gearCur = idx;
+    refreshGearHint();
+}
+
+// ------------------------------------------------------------------
+//  换挡规则 + 自动挡
+// ------------------------------------------------------------------
+
+void Widget::requestGear(int idx)
+{
+    if (idx < 0 || idx > 6)
+        return;
+
+    // 重入保护：下面被拒绝时会调 selectGear() 把挡位改回去，
+    // 那一改又会触发 gearPlate::gearChanged → 再进本函数。
+    if (m_gearGuard)
+        return;
+    if (idx == m_gearCur)
+        return;                       // 就在这个挡上，不用折腾
+
+    const bool autoMode = ui->autoGearCheck->isChecked();
+
+    /* 被拒时的统一收尾。
+     *
+     * 顺序很讲究：必须【先】把挡位改回去，【再】写提示文字。
+     * 反过来的话，selectGear() 内部那句 refreshGearHint() 会立刻把
+     * 刚写上去的红字覆盖成常态文字，用户看到的就是"点了没反应、也没原因"。
+     */
+    auto reject = [this](const QString &why)
+    {
+        m_gearGuard = true;
+        selectGear(m_gearCur);        // 把刚点出去的改动收回来
+        m_gearGuard = false;
+        showGearHint(why, true);
+    };
+
+    /* ---- 规则①：自动挡模式下，挡位由车速说了算 ---- */
+    if (autoMode && idx >= 1 && idx <= 5)
+    {
+        reject(QStringLiteral("自动挡模式下挡位由车速决定"));
+        return;
+    }
+
+    /* ---- 规则②：换挡要踩离合（回空挡不需要）---- */
+    if (idx != 0 && ui->clutchSlider->value() < 20)
+    {
+        reject(QStringLiteral("不踩下离合无法换挡"));
+        return;
+    }
+
+    /* ---- 规则③：手动挡模式，行驶中只能切空挡或倒挡 ----
+     * 车还在动的时候从 3 挡直接跳 5 挡，只有模拟器才干得出来：
+     * 真车这么做会把同步器打碎。这里只放行 N（滑行）和 R。
+     */
+    if (!autoMode && idx >= 1 && idx <= 5 && m_speed > 5.0)
+    {
+        reject(QStringLiteral("行驶中只能切空挡或倒挡"));
+        return;
+    }
+
+    selectGear(idx);
+}
+
+void Widget::updateAutoGear()
+{
+    if (!ui->autoGearCheck->isChecked())
+        return;
+
+    const int g = m_gearCur;
+
+    // 空挡和倒挡不归自动挡管 —— 自动变速箱也有 N 和 R，由人来选。
+    if (g < 1 || g > 5)
+        return;
+
+    /* 换挡点（km/h）。升挡和降挡之间故意留了 8~12 的间隔，
+     * 这就是"迟滞"：不这么做的话，车速停在 38 附近会 2↔3 挡来回跳，
+     * 挡位牌一闪一闪，动力也跟着一顿一顿。
+     */
+    static const double kUp[6]   = { 0, 22, 38, 56, 74, 0 };  // g 挡升到 g+1 的车速
+    static const double kDown[6] = { 0,  0, 14, 28, 44, 62 };  // g 挡降回 g-1 的车速
+
+    int target = g;
+
+    if (g < 5 && kUp[g] > 0 && m_speed > kUp[g])
+        target = g + 1;
+    else if (g > 1 && kDown[g] > 0 && m_speed < kDown[g])
+        target = g - 1;
+
+    if (target != g)
+        selectGear(target);           // 内部切换，不走 requestGear 的校验
+}
+
+void Widget::showGearHint(const QString &text, bool warn)
+{
+    // 动态属性改了必须手动重刷样式，否则 QSS 里 [warn="true"] 那条不生效
+    if (ui->gearHintLabel->property("warn").toBool() != warn)
+    {
+        ui->gearHintLabel->setProperty("warn", warn);
+        ui->gearHintLabel->style()->unpolish(ui->gearHintLabel);
+        ui->gearHintLabel->style()->polish(ui->gearHintLabel);
+    }
+    ui->gearHintLabel->setText(text);
+
+    // 1.6 秒后自动回到常态文字。用单发定时器而不是每帧判断时间戳，
+    // 因为这里只需要"提示显示多久"，和仿真帧率无关。
+    if (warn)
+        m_hintTimer->start(1600);
+}
+
+void Widget::refreshGearHint()
+{
+    if (ui->autoGearCheck->isChecked())
+    {
+        const QString g = (m_gearCur == 6) ? QStringLiteral("R")
+                        : (m_gearCur == 0) ? QStringLiteral("N")
+                                           : QString::number(m_gearCur);
+        showGearHint(QStringLiteral("自动挡 · 当前 %1 挡").arg(g), false);
+    }
+    else
+    {
+        showGearHint(QStringLiteral("手动挡 · 踩离合才能换挡"), false);
+    }
+}
+
+void Widget::on_autoGearCheck_toggled(bool on)
+{
+    // 自动挡下挡位由车速接管，手动挡下交还给用户 —— 这是同一个开关的两面。
+    // 注意挡位牌【始终】可以点：点上去如果不是时候，requestGear() 会拒掉
+    // 并在下面写一行红字说明原因。做成"点了完全没反应"反而像坏了。
+    if (on && (m_gearCur == 0 || m_gearCur == 6))
+        selectGear(1);                // 从 N/R 切进自动挡，先挂 1 挡，否则车不走
+
+    refreshGearHint();
+    saveConfig();
+}
+
+/* ==================================================================
+ *  配置持久化
+ * ================================================================== */
+
+void Widget::loadConfig()
+{
+    QSettings cfg(QCoreApplication::applicationDirPath() + QStringLiteral("/drv_config.ini"),
+                  QSettings::IniFormat);
+
+    // 自动挡开关。要注意 setChecked() 会触发 toggled → on_autoGearCheck_toggled
+    // → saveConfig()，属于"读的时候顺手写一次"，无害但没必要，
+    // 所以用 QSignalBlocker 挡住，读完再手动应用一次。
+    {
+        const bool autoGear = cfg.value(QStringLiteral("gear/auto"), true).toBool();
+        QSignalBlocker block(ui->autoGearCheck);
+        ui->autoGearCheck->setChecked(autoGear);
+    }
+
+    // 路面条件：存文字而不是下标 —— 以后中间插一条"砂石路"，
+    // 下标会整体错位，存到用户身上就是"上次选的结冰变成积雪"。
+    const QString road = cfg.value(QStringLiteral("drive/road")).toString();
+    if (!road.isEmpty())
+    {
+        const int idx = ui->roadCombo->findText(road);
+        if (idx >= 0)
+        {
+            QSignalBlocker block(ui->roadCombo);
+            ui->roadCombo->setCurrentIndex(idx);
+            m_mu = ui->roadCombo->itemData(idx).toDouble();
+        }
+    }
+
+    ui->ipEdit->setText(cfg.value(QStringLiteral("net/ip"),
+                                  QStringLiteral("127.0.0.1")).toString());
+    ui->portEdit->setText(cfg.value(QStringLiteral("net/port"),
+                                    QString::number(GAME_PORT)).toString());
+
+    // 串口【不】从配置里恢复：m_lastPort 一旦有值，1 秒后的扫描就会
+    // 自动去连那块板子，连上之后方向盘输入会被板子接管 —— 用户刚打开
+    // 程序还没反应过来，方向盘就先动不了了，容易以为程序坏了。
+    // 板子什么时候连，交给用户点"连接板子"。
+
+    refreshGearHint();
+}
+
+void Widget::saveConfig()
+{
+    QSettings cfg(QCoreApplication::applicationDirPath() + QStringLiteral("/drv_config.ini"),
+                  QSettings::IniFormat);
+
+    cfg.setValue(QStringLiteral("gear/auto"), ui->autoGearCheck->isChecked());
+    cfg.setValue(QStringLiteral("drive/road"), ui->roadCombo->currentText());
+    cfg.setValue(QStringLiteral("net/ip"),     ui->ipEdit->text());
+    cfg.setValue(QStringLiteral("net/port"),   ui->portEdit->text());
+    cfg.sync();
+}
+
+
+void Widget::onKeyDriveTick()
+{
+    // 每 tick 变化的量 = 每秒变化量 × tick 时长。
+    // 写成"按秒"而不是"每帧固定几格"，改 interval 手感不会变。
+    const double dt = m_keyTimer->interval() / 1000.0;
+
+    // 板子接管时油门 / 方向盘都归板子（编码器），键盘不再参与；
+    // 顺手把"归键盘管"的标志清掉，免得拔了板子突然开始回位。
+    if (boardOnline)
+        m_kbAcc = m_kbBrake = m_kbWheel = false;
+
+    /* ---------- 油门：踩下 100%/s，松开 250%/s 回位 ----------
+     *
+     * 回位就是真实的回位弹簧：脚一抬，踏板在 0.4 秒内弹回 0，
+     * 节气门跟着合上。不是"松开就瞬间归零"，也不是"松开就卡住不动"。 */
+    if (m_kAcc) {
+        m_kbAcc = true;
+        const int step = qMax(1, int(100.0 * dt + 0.5));
+        ui->accSlider->setValue(qMin(100, ui->accSlider->value() + step));
+    } else if (m_kbAcc) {
+        const int v = ui->accSlider->value() - qMax(1, int(250.0 * dt + 0.5));
+        if (v <= 0) { ui->accSlider->setValue(0); m_kbAcc = false; }
+        else        { ui->accSlider->setValue(v); }
+    }
+
+    /* ---------- 刹车：踩下 200%/s，松开 400%/s 回位 ----------
+     *
+     * 刹车回位比油门快得多 —— 真实刹车踏板靠回位弹簧 + 液压反推，
+     * 抬脚基本是"啪"一下就回位，这也是为什么点刹能点得那么频。
+     *
+     * 踩到底会跨过 70% 且速率超过 120%/s，【会被判成急刹】——
+     * 这不是 bug：0.5 秒把刹车踩到底本来就是急刹。
+     * 想轻刹就按一下就松开，踏板会停在半路再慢慢回位。 */
+    if (m_kBrake) {
+        m_kbBrake = true;
+        const int step = qMax(1, int(200.0 * dt + 0.5));
+        ui->brakeSlider->setValue(qMin(100, ui->brakeSlider->value() + step));
+    } else if (m_kbBrake) {
+        const int v = ui->brakeSlider->value() - qMax(1, int(400.0 * dt + 0.5));
+        if (v <= 0) { ui->brakeSlider->setValue(0); m_kbBrake = false; }
+        else        { ui->brakeSlider->setValue(v); }
+    }
+
+    /* ---------- 方向盘 ---------- */
+    if (!boardOnline)
+    {
+        if (m_kLeft != m_kRight)           // 只按一个方向（两个都按 = 对抗，不动）
+        {
+            m_kbWheel = true;
+            const int step = qMax(1, int(180.0 * dt + 0.5));   // 1 秒打满
+            wheel = qBound(-180, wheel + (m_kRight ? step : -step), 180);
+            syncWheelUi();
+            m_wheelPrev = wheel;   // 别让键盘的平滑转动被误判成"猛打"
+        }
+        else if (m_kbWheel)
+        {
+            /* 松手回正。真实车是靠主销后倾产生的回正力矩把前轮拉直的，
+             * 力矩随车速增大 —— 所以停着几乎不回正，跑起来松手一下就直了。
+             * 这里用 180°/s（静止）到 360°/s（60km/h 以上）近似这条曲线。
+             * 360°/s × 0.1s 帧 = 36° < 60°，也不会被误判成"猛打方向"。 */
+            const double rate = 180.0 + 3.0 * qMin(m_speed, 60.0);
+            const int step = qMax(1, int(rate * dt + 0.5));
+            if (qAbs(wheel) <= step) { wheel = 0; m_kbWheel = false; }
+            else                     { wheel += (wheel > 0 ? -step : step); }
+            syncWheelUi();
+            m_wheelPrev = wheel;
+        }
+    }
+}
+
+void Widget::keyPressEvent(QKeyEvent *e)
+{
+    // 长按重复事件直接吞掉：真正的连续变化由 20ms 定时器负责。
+    // 不吞的话 Windows 会每 30ms 补一个 press，和定时器叠加起来速度翻倍。
+    if (e->isAutoRepeat()) {
+        e->accept();
+        return;
+    }
+
+    switch (e->key())
+    {
+    /* ---- 踏板与方向：按住持续生效 ---- */
+    case Qt::Key_W:
+    case Qt::Key_Up:
+        m_kAcc = true;   updateKeyTimer(); break;
+    case Qt::Key_S:
+    case Qt::Key_Down:
+        m_kBrake = true; updateKeyTimer(); break;
+    case Qt::Key_A:
+    case Qt::Key_Left:
+        m_kLeft = true;  updateKeyTimer(); break;
+    case Qt::Key_D:
+    case Qt::Key_Right:
+        m_kRight = true; updateKeyTimer(); break;
+
+    /* ---- 一键到底：演示"急刹"最方便 ---- */
+    case Qt::Key_X:
+        // 直接写 100，一帧跳变 = 变化率爆表，必判急刹。
+        // 语义是"一脚跺到底并踩住"：按住 X 就保持 100%，松开走正常回位，
+        // 不然踩到底就再也松不开，车一直停在那儿，看着像"按键坏了"。
+        ui->brakeSlider->setValue(100);
+        m_kBrake = true;
+        m_kbBrake = true;
+        updateKeyTimer();
+        break;
+    case Qt::Key_Z:
+        ui->accSlider->setValue(100);
+        m_kAcc = true;
+        m_kbAcc = true;
+        updateKeyTimer();
+        break;
+
+    /* ---- 手刹：按住 = 拉起（>40km/h 会直接触发甩尾事故）---- */
+    case Qt::Key_Space:
+        if (!m_kHandbrake) {
+            m_kHandbrake = true;
+            m_vehicleDlg->setHandbrake(true);
+        }
+        break;
+
+    /* ---- 喇叭：按住长鸣，松开即停 ---- */
+    case Qt::Key_H:
+        if (!m_kHorn)
+            setHorn(true);
+        break;
+
+    /* ---- 档位 ---- */
+    case Qt::Key_0: requestGear(0); break;
+    case Qt::Key_1: requestGear(1); break;
+    case Qt::Key_2: requestGear(2); break;
+    case Qt::Key_3: requestGear(3); break;
+    case Qt::Key_4: requestGear(4); break;
+    case Qt::Key_5: requestGear(5); break;
+    case Qt::Key_R: requestGear(6); break;
+
+    /* ---- 帮助 / 退出 ---- */
+    case Qt::Key_F1:
+        QMessageBox::information(this, QStringLiteral("键盘驾驶"),
+            QStringLiteral(
+                "W / ↑      油门（握住加油，松手 0.4 秒自动回位）\n"
+                "S / ↓      刹车（松手 0.25 秒自动回位）\n"
+                "A / ←  D / →   方向盘左 / 右（松手自动回正，越快越灵）\n"
+                "X          刹车一脚到底（急刹演示，松开自动回位）\n"
+                "Z          油门一脚到底\n"
+                "空格        手刹（按住拉起，>40km/h 直接甩尾）\n"
+                "H          喇叭（按住长鸣，开发板上的蜂鸣器响）\n"
+                "0~5 / R    空挡 / 1~5 挡 / 倒挡\n"
+                "F1         本帮助\n"
+                "Esc        退出\n\n"
+                "按了没反应？点一下窗口空白处或标题栏，\n"
+                "让键盘焦点回到主窗口（IP 输入框里打字时不会开车）。"));
+        break;
+    case Qt::Key_Escape:
+        close();
+        break;
+
+    default:
+        // 不认识的键交回父类，别把 Tab 导航、输入法这些吃掉
+        QWidget::keyPressEvent(e);
+        return;
+    }
+    e->accept();
+}
+
+void Widget::keyReleaseEvent(QKeyEvent *e)
+{
+    if (e->isAutoRepeat()) {
+        e->accept();
+        return;
+    }
+
+    switch (e->key())
+    {
+    case Qt::Key_W:
+    case Qt::Key_Up:     m_kAcc = false;   updateKeyTimer(); break;
+    case Qt::Key_S:
+    case Qt::Key_Down:   m_kBrake = false; updateKeyTimer(); break;
+    case Qt::Key_A:
+    case Qt::Key_Left:   m_kLeft = false;  updateKeyTimer(); break;
+    case Qt::Key_D:
+    case Qt::Key_Right:  m_kRight = false; updateKeyTimer(); break;
+    case Qt::Key_X:      m_kBrake = false; updateKeyTimer(); break;
+    case Qt::Key_Z:      m_kAcc = false;   updateKeyTimer(); break;
+    case Qt::Key_Space:
+        if (m_kHandbrake) {
+            m_kHandbrake = false;
+            m_vehicleDlg->setHandbrake(false);
+        }
+        break;
+    case Qt::Key_H:
+        if (m_kHorn)
+            setHorn(false);
+        break;
+    default:
+        QWidget::keyReleaseEvent(e);
+        return;
+    }
+    e->accept();
+}
+
+void Widget::closeEvent(QCloseEvent *e)
+{
+    // 只在"串口还连着"的时候拦一下。
+    //
+    // 为什么不无脑弹确认：日志是即时落库的，不存在"没保存"的风险；
+    // 每次关窗都问一遍会非常烦人，用户最后会养成闭眼点 Yes 的习惯，
+    // 到时候真该拦的那次也拦不住。
+    // 真正值得拦的只有一种情况：还在和开发板通信，直接退出会让板子
+    // 停在上一次下发的状态（比如双闪开着）没人管。
+    if (board && board->isOpen())
+    {
+        const auto ret = QMessageBox::question(
+            this, QStringLiteral("退出"),
+            QStringLiteral("串口 %1 还连着开发板，退出后开发板会停在上一次的状态。\n确定退出？")
+                .arg(board->portName()),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (ret != QMessageBox::Yes) {
+            e->ignore();       // 第2课：ignore() = 阻止这次关闭
+            return;
+        }
+        board->closePort();
+    }
+    e->accept();
 }

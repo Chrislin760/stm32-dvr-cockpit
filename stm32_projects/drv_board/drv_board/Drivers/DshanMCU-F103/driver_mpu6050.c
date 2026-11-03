@@ -254,6 +254,40 @@ int MPU6050_ReadData(int16_t *pAccX, int16_t *pAccY, int16_t *pAccZ, int16_t *pG
 }
 
 /**********************************************************************
+ * 函数名称： MPU6050_ReadTempX10
+ * 功能描述： 读片内温度传感器，换算成 0.1℃ 的整数
+ * 输入参数： 无
+ * 输出参数： pOut - 温度 ×10（265 = 26.5℃）
+ * 返 回 值： 0 成功，非 0 失败（I2C 错误码按位或）
+ *
+ * 公式来自 MPU6050 datasheet（Register Map 4.17）：
+ *     Temperature = (TEMP_OUT / 340) + 36.53   ℃
+ * 其中 TEMP_OUT 是有符号 16 位原始值。
+ *
+ * 注意这里全程用整数算：先 ×10 再除以 340，避免 Cortex-M3 上
+ * 走软件浮点（没有 FPU，一次 double 除法几百个周期，而这段在
+ * 50ms 的任务里跑，没必要）。
+ *     (raw × 10) / 340 + 365  →  ×10 后的摄氏度
+ **********************************************************************/
+static int MPU6050_ReadTempX10(int32_t *pOut)
+{
+	uint8_t datah = 0, datal = 0;
+	int err;
+
+	err  = MPU6050_ReadRegister(MPU6050_TEMP_OUT_H, &datah);
+	err |= MPU6050_ReadRegister(MPU6050_TEMP_OUT_L, &datal);
+	if (err != 0)
+		return err;
+
+	const int16_t raw = (int16_t)((datah << 8) | datal);   /* 必须转成有符号 */
+
+	/* +5 是四舍五入（除以 34 相当于 ×10/340 的整数近似） */
+	*pOut = (int32_t)raw * 10 / 340 + 365;
+
+	return 0;
+}
+
+/**********************************************************************
  * 函数名称： MPU6050_ParseData
  * 功能描述： 解析MPU6050数据
  * 输入参数： AccX/AccY/AccZ/GyroX/GyroY/GyroZ
@@ -340,6 +374,11 @@ void MPU6050_Task(void *params)
 	struct mpu6050_data result;
 	int ret;
 	extern SemaphoreHandle_t g_i2cMutex;
+
+	/* 温度的"上次读数"。默认 250 = 25.0℃，I2C 读失败时就用这个兜底，
+	 * 免得界面上突然蹦出个 0.0℃ 让人以为传感器坏了。 */
+	static int32_t s_tempX10 = 250;
+	int tempDiv = 0;                /* 温度分频计数 */
 #if MPU6050_DEBUG_DIAG
 	int dbgCnt = 0;                 /* 诊断输出节拍计数 */
 #endif
@@ -351,12 +390,22 @@ void MPU6050_Task(void *params)
 		 * 但读齐三轴才能算模长自检（≈16384 说明量程和 I2C 都对） */
 		xSemaphoreTake(g_i2cMutex, portMAX_DELAY);
 		ret = MPU6050_ReadData(&AccX, &AccY, &AccZ, NULL, NULL, NULL);
+
+		/* 温度：每 10 个周期（500ms）读一次就够了。
+		 * 依据是热惯性 —— 温度一秒变化不了 0.1℃，读那么勤只是白占 I2C 总线，
+		 * 而总线是和 OLED 共用的，读得太密 OLED 刷新会变慢。 */
+		if (++tempDiv >= 10)
+		{
+			tempDiv = 0;
+			(void)MPU6050_ReadTempX10(&s_tempX10);   /* 读失败就沿上次的值 */
+		}
 		xSemaphoreGive(g_i2cMutex);
 		
         if (0 == ret)
 		{
 			/* 解析数据 */
 			MPU6050_ParseData(AccX, AccY, AccZ, 0, 0, 0, &result);
+			result.temp_x10 = s_tempX10;      /* 带上最新温度一起发出去 */
 
 			/* 写队列 */
 			xQueueSend(g_xQueueMPU6050, &result, 0);

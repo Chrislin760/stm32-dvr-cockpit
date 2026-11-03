@@ -6,6 +6,8 @@
 #include <QSqlDatabase>
 #include "protocol.h"
 
+class QLabel;
+
 namespace Ui {
 class SessionWindow;
 }
@@ -35,6 +37,18 @@ public:
      */
     void setSkippedCount(quint64 skipped);
 
+    /**
+     * 顶部两个连接状态灯：座舱（发数据的 DVRTestTool）与仪表盘（收数据的 GameClient）。
+     *
+     * 为什么要在这张窗口里显示：这张窗口是"某一路车辆数据"的窗口，它由车辆端
+     * 连上时创建。但演示时经常是仪表盘先连、车辆后连，或者中途拔掉一根网线 ——
+     * 光看表格有没有新行，分不清"车停了"还是"仪表盘断了"。
+     * 两个灯各自独立，一眼就能定位是哪一头出了问题。
+     *
+     * 由 Widget 在连接/断开时调用（它才同时持有两条 socket）。
+     */
+    void setLinkStatus(bool cockpit, bool dash);
+
 private slots:
     /**
      * 4-C：把数据库里的【全量记录】导成 CSV。
@@ -53,6 +67,9 @@ private slots:
 
 private:
     void updateCountLabel();     // 刷新"共 N 条记录"
+
+    /// 单个状态灯的绘制（在线绿点 / 离线灰点），setLinkStatus 内部用
+    static void setDot(QLabel *lb, bool online, const QString &name);
 
     /**
      * 把一帧的 12 个字段填进【已存在的】第 row 行。

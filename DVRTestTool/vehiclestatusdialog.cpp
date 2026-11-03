@@ -272,3 +272,26 @@ void VehicleStatusDialog::onOneSideChanged()
 
     onUiToggled();      // 状态可能变了，重画
 }
+
+// ------------------------------------------------------------------
+//  键盘驾驶：拉 / 松手刹
+//
+//  手刹的状态只有一份 —— 就是 handbrakeCheck 的勾选态。
+//  主窗口 readState() 里通过 readUi() 读它，所以这里改完，
+//  下一帧（100ms 内）车辆动力学就会跟着变。
+//
+//  用 QSignalBlocker 挡住 toggled 再手动调 onUiToggled()：
+//  如果让 toggled 自己去触发，setChecked 的那一刻就会跑一遍重画，
+//  而此时归一化还没做完，画出来的是中间态。手动调一次更干净。
+// ------------------------------------------------------------------
+void VehicleStatusDialog::setHandbrake(bool on)
+{
+    if (ui->handbrakeCheck->isChecked() == on)
+        return;                        // 状态没变就别白跑一趟
+
+    {
+        QSignalBlocker block(ui->handbrakeCheck);
+        ui->handbrakeCheck->setChecked(on);
+    }
+    onUiToggled();
+}

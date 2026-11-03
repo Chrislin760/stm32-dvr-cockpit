@@ -21,6 +21,7 @@ QT_END_NAMESPACE
 // 前向声明：这里只用指针，不需要完整定义
 class SessionWindow;
 class DbWorker;
+class QLabel;
 
 class Widget : public QWidget
 {
@@ -54,6 +55,22 @@ private:
     // 处理单帧：变化检测 → 决定是否落库 → 转发仪表盘
     void handleFrame(const CarFrame& f);
 
+    /// 把"当前连了几条、各是谁"反映到中央状态区和底栏计数上
+    void refreshServerState();
+
+    /// 只刷底栏三个数字（10 Hz 调用，别拖着一堆布局一起重算）
+    void updateCounters();
+
+    /**
+     * 设置一颗连接灯的文字和 online 属性。
+     *
+     * 为什么要 unpolish/polish 一次：
+     *   QSS 的属性选择器（QLabel[online="true"]）只在【样式被重新求值】时
+     *   才会重新匹配。光 setProperty 改了值，屏幕上是不会变的 ——
+     *   这是 Qt 样式表最容易踩的一个坑，而且它不报错，只是"看起来没生效"。
+     */
+    static void setLinkDot(QLabel* dot, bool online, const QString& name);
+
     // 老库补列：查现有列名，缺的用 ALTER TABLE 补上
     void migrateColumns();
 
@@ -71,6 +88,10 @@ private:
 private:
     Ui::Widget *ui;
     QTcpServer* server;
+    // listen() 有没有成功。失败（端口被占）是【完全静默】的：
+    // QTcpServer 只会把 error() 设上，不抛异常也不弹窗，界面照样显示"等待接入"，
+    // 于是人就在那儿干等一个永远不会来的连接。所以这个结果必须自己接住并显示出来。
+    bool listenOk = false;
     QTcpSocket* vehicleSocket = nullptr;  // 车辆端（DVRTestTool，发数据上来）
     QTcpSocket* dashSocket = nullptr;     // 仪表盘端（GameClient，只收转发）
     SessionWindow* session = nullptr;
@@ -88,9 +109,18 @@ private:
     QDateTime m_lastStoreTime;            // 上一次写库的时刻，用来判断心跳是否到期
     quint64   m_skipped = 0;              // 本次连接累计跳过了多少帧重复数据
 
+    // ---------- 控制台底栏的吞吐计数（每次车辆接入时清零） ----------
+    // 和 m_skipped 一样是"这一次连接"的账，不是开机以来的累计值：
+    // 车一接上从 0 开始涨，才能直观看出来"现在这条链路在通、而且真的在写库"。
+    quint64   m_received = 0;             // 收到的总帧数（含后续被跳过的）
+    quint64   m_saved    = 0;             // 真正确认写进数据库的帧数
+
     // ---------- 4-B 落库线程 ----------
     QThread    m_dbThread;                // 只负责跑事件循环，本身不干活
     DbWorker*  m_dbWorker = nullptr;      // 真正的干活对象，被 moveToThread 到上面那个线程
+
+    /// 把"座舱/仪表盘 两条连接在不在"推给会话窗口顶部的两个状态灯
+    void syncSessionLinks();
 };
 
 #endif // WIDGET_H

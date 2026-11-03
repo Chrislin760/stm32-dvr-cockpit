@@ -3,6 +3,7 @@
 #include "sessionwindow.h"
 #include "dbworker.h"
 #include "protocol.h"
+#include "themehelper.h"
 
 #include <QSqlQuery>
 #include <QSqlError>
@@ -10,6 +11,8 @@
 #include <QDebug>
 #include <QMessageBox>
 #include <QStringList>
+#include <QLabel>
+#include <QStyle>
 
 // ===========================================================================
 // 4-C+ 变化触发存储：心跳周期
@@ -34,6 +37,15 @@ Widget::Widget(QWidget *parent)
     , db(QSqlDatabase::addDatabase("QSQLITE"))
 {
     ui->setupUi(this);
+
+    // ---------- 0. 套项目主题 ----------
+    // 必须紧跟在 setupUi 之后：setStyleSheet 只作用于"已经存在的控件"，
+    // 在 setupUi 之前调用会连一个控件都匹配不到。
+    //
+    // 在操作数据库之前套，是为了让后面那些 QMessageBox 关键错误框
+    // 也是暗色的 —— 数据库打不开时弹出个白底框，跟整个界面不是一回事。
+    applyTheme(this);
+
     setWindowTitle("GameServer");
 
     // ---------- 1. 打开（不存在则自动创建）SQLite 数据库 ----------
@@ -140,9 +152,20 @@ Widget::Widget(QWidget *parent)
 
     // ---------- 4. 启动 TCP 服务 ----------
     server = new QTcpServer(this);
-    server->listen(QHostAddress::Any, GAME_PORT);
+    // listen() 的返回值必须接：端口被占用时它只是返回 false + 设上 errorString，
+    // 不抛异常也不打日志。不判断的话，程序会"正常运行但永远收不到数据"，
+    // 界面上还写着"等待车辆接入"，看起来像是对端没连，实际上是自己没在听。
+    listenOk = server->listen(QHostAddress::Any, GAME_PORT);
+    if (!listenOk)
+        qWarning() << "监听端口" << GAME_PORT << "失败：" << server->errorString();
+
     connect(server, &QTcpServer::newConnection,
             this, &Widget::newConnectionSlot);
+
+    // 初始状态显式推一次，不依赖 .ui 里写死的默认文字。
+    // 好处是以后改文案只改 refreshServerState 一处，不会出现
+    // "启动时和刷新后两套说法"。
+    refreshServerState();
 }
 
 Widget::~Widget()
@@ -178,8 +201,10 @@ void Widget::newConnectionSlot()
         dashSocket = sock;
         connect(sock, &QTcpSocket::disconnected, this, [this, sock](){
             if (sock == dashSocket) dashSocket = nullptr;
+            syncSessionLinks();     // 仪表盘掉了，窗口上的灯要跟着灭
             sock->deleteLater();
         });
+        syncSessionLinks();
         return;
     }
 
@@ -192,6 +217,11 @@ void Widget::newConnectionSlot()
     m_skipped       = 0;
     m_lastStoreTime = QDateTime();
 
+    // 底栏计数也跟着清零：它是"这一次连接"的吞吐，不是开机以来的总和。
+    // 不清零的话客户第二次连上来，数字从 800 接着往下走，看不出这次通了没有。
+    m_received      = 0;
+    m_saved         = 0;
+
     // 接收缓冲区也要清空：上一条连接如果断在半帧上，
     // 残留的半帧字节留着会毒化新连接的解析（第一帧直接被判长度非法）。
     m_rxBuffer.clear();
@@ -203,12 +233,128 @@ void Widget::newConnectionSlot()
     // 车辆一连上，先把数据库里的历史记录回填到表格
     session->loadHistory(db);
 
+    // 建窗口时就把两个灯置成当前真实状态 ——
+    // 仪表盘可能在车辆之前就一连上了，那时还没有窗口可显示。
+    syncSessionLinks();
+
     connect(vehicleSocket, &QTcpSocket::readyRead, this, &Widget::readyReadSlot);
     connect(vehicleSocket, &QTcpSocket::disconnected, this, [this](){
         if (session) session->close();
         session = nullptr;
         vehicleSocket = nullptr;
+
+        // 车走了，主窗口要退回"等待接入"，两盏灯里座舱那盏也得灭。
+        // 这一步不能漏：漏了的话车辆掉线后主窗口还写着"数据链路已建立"，
+        // 而会话窗口已经关了 —— 界面上就剩下一个骗人的绿点。
+        refreshServerState();
     });
+}
+
+void Widget::syncSessionLinks()
+{
+    // 为什么不在 SessionWindow 里自己判断：
+    //   它只持有车辆那条 socket，看不到仪表盘连没连。
+    //   而"谁连着"这件事只有 Widget 知道（它同时拿着两条 socket），
+    //   所以由它统一推开，窗口只负责画。
+    if (session)
+        session->setLinkStatus(vehicleSocket != nullptr, dashSocket != nullptr);
+
+    // 同一个时机顺手刷主窗口：连接/断开的调用点本来就已经都聚在这里了，
+    // 再让调用方各自记得多调一次 refreshServerState，迟早会漏一处。
+    refreshServerState();
+}
+
+/**
+ * 把"现在几条连接、各是谁"推给主窗口。
+ *
+ * 三个状态（顺序有讲究，从强到弱判）：
+ *   车辆在线            → 绿点 + 数据链路已建立
+ *   只有仪表盘在线      → 黄点 + 等待车辆接入（并说清是谁已经来了）
+ *   一个都没有          → 灰点 + 等待车辆接入（给出下一步该点什么）
+ *
+ * 为什么"只有仪表盘"要单独一档：
+ *   这是最容易卡住的现场情况 —— 用户以为什么都连好了，其实只连了看的那头，
+ *   数据源根本没起来。文案里点名"仪表盘已接入"，比一句笼统的"等待连接"
+ *   省掉一轮排查。
+ */
+void Widget::refreshServerState()
+{
+    // QSS 的属性选择器只在样式被重新求值时才重新匹配，改完属性必须走一遍
+    // unpolish/polish，否则屏幕上什么都不变（这是最典型的"代码没错但没效果"）。
+    const auto restyle = [](QWidget *x) {
+        x->style()->unpolish(x);
+        x->style()->polish(x);
+    };
+
+    // 端口没听上：这是所有状态里最该先说的一条，直接盖掉后面那些。
+    if (!listenOk) {
+        ui->stateDot->setProperty("state", "error");
+        ui->stateTitle->setText(QStringLiteral("端口 %1 被占用").arg(GAME_PORT));
+        ui->stateHint->setText(QStringLiteral(
+            "已有一个 GameServer 在运行，或该端口被其它程序占用；关掉它再重新启动本程序"));
+
+        ui->serverBadge->setText(QStringLiteral("监听失败"));
+        ui->serverBadge->setProperty("state", "error");
+
+        restyle(ui->stateDot);
+        restyle(ui->serverBadge);
+
+        setLinkDot(ui->linkCockpitLabel, false, QStringLiteral("座舱"));
+        setLinkDot(ui->linkDashLabel,    false, QStringLiteral("仪表盘"));
+        updateCounters();
+        return;
+    }
+
+    ui->serverBadge->setText(QStringLiteral("监听中"));
+    ui->serverBadge->setProperty("state", QVariant());
+    restyle(ui->serverBadge);
+
+    const bool hasVehicle = (vehicleSocket != nullptr);
+    const bool hasDash    = (dashSocket != nullptr);
+
+    if (hasVehicle) {
+        ui->stateDot->setProperty("state", "live");
+        ui->stateTitle->setText(QStringLiteral("数据链路已建立"));
+        ui->stateHint->setText(hasDash
+            ? QStringLiteral("座舱正在上报，数据实时落库并同步转发给仪表盘")
+            : QStringLiteral("座舱正在上报，数据实时落库；仪表盘尚未接入"));
+    } else if (hasDash) {
+        ui->stateDot->setProperty("state", "warn");
+        ui->stateTitle->setText(QStringLiteral("等待车辆接入"));
+        ui->stateHint->setText(QStringLiteral("仪表盘已接入，等待主控台 DVRTestTool 连接 10086 端口"));
+    } else {
+        ui->stateDot->setProperty("state", "idle");
+        ui->stateTitle->setText(QStringLiteral("等待车辆接入"));
+        ui->stateHint->setText(QStringLiteral("请启动主控台 DVRTestTool，连接本服务端的 10086 端口"));
+    }
+
+    // 属性值改了必须重新求值一次样式，屏幕上才会跟着变色。
+    // 少这一句的典型表现：代码逻辑全对，圆点就是不绿。
+    restyle(ui->stateDot);
+
+    setLinkDot(ui->linkCockpitLabel, hasVehicle, QStringLiteral("座舱"));
+    setLinkDot(ui->linkDashLabel,    hasDash,    QStringLiteral("仪表盘"));
+
+    updateCounters();
+}
+
+void Widget::setLinkDot(QLabel* dot, bool online, const QString& name)
+{
+    if (!dot) return;
+
+    dot->setText(online ? QStringLiteral("● %1 已接入").arg(name)
+                        : QStringLiteral("○ %1 未接入").arg(name));
+    dot->setProperty("online", online);
+    dot->style()->unpolish(dot);
+    dot->style()->polish(dot);
+}
+
+/** 底栏三个数字。和 refreshServerState 拆开，是因为它 10 Hz 就要刷一次。 */
+void Widget::updateCounters()
+{
+    ui->footerRecv->setText(QStringLiteral("已接收 %1 帧").arg(m_received));
+    ui->footerSaved->setText(QStringLiteral("已存 %1 条").arg(m_saved));
+    ui->footerSkip->setText(QStringLiteral("跳过 %1 帧").arg(m_skipped));
 }
 
 void Widget::readyReadSlot()
@@ -244,6 +390,11 @@ void Widget::readyReadSlot()
  */
 void Widget::handleFrame(const CarFrame& f)
 {
+    // 收到的帧数在【最前面】就 +1：后面那套变化检测会把大量帧判成"重复"跳过，
+    // 但"收到"这件事已经发生了。底栏把"已接收"和"跳过"分开报，
+    // 就是为了让压缩效果一眼可见：接收 900、存 6、跳过 894。
+    ++m_received;
+
     const QDateTime now = QDateTime::currentDateTime();
     // 本帧时间戳，精确到毫秒，保证 100ms 一帧也能区分
     const QString time = now.toString("yyyy-MM-dd hh:mm:ss.zzz");
@@ -275,6 +426,7 @@ void Widget::handleFrame(const CarFrame& f)
 
     // 让界面上那行计数能看到"省了多少"
     if (session) session->setSkippedCount(m_skipped);
+    updateCounters();
 
     // 转发给仪表盘端：这里【不能】跟着跳过。
     // 仪表盘要的是"当前状态"，每帧都有它才能算出指针该停在哪；
@@ -295,6 +447,12 @@ void Widget::handleFrame(const CarFrame& f)
  */
 void Widget::onFrameInserted(const CarFrame& f, const QString& time)
 {
+    // "已存"只认这个回执：worker 真的写成功了才 +1。
+    // 如果挂在 emit requestInsert 上，写库失败时数字照样涨 ——
+    // 那就是在骗人，"已存"必须等于数据库里真实的行数。
+    ++m_saved;
+    updateCounters();
+
     if (session) session->appendRow(f, time);
 }
 

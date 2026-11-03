@@ -5,6 +5,21 @@
 
 #include <QDebug>
 #include <QIcon>
+#include <QLabel>
+#include <QHBoxLayout>
+
+/** 指示灯的两套样式：点亮 / 熄灭。颜色由灯自己的 tone 决定，底纹统一。 */
+static QString lampStyle(bool on, const QString &color)
+{
+    if (on) {
+        return QStringLiteral(
+            "QLabel{background-color:%1;color:#0B0C0E;border:1px solid %1;"
+            "border-radius:13px;font-size:11px;font-weight:700;padding:0 6px;}").arg(color);
+    }
+    return QStringLiteral(
+        "QLabel{background-color:#17181C;color:#5C6169;border:1px solid #2A2C32;"
+        "border-radius:13px;font-size:11px;font-weight:600;padding:0 6px;}");
+}
 
 DashWindow::DashWindow(QTcpSocket* sock, QWidget *parent)
     : QWidget(parent)
@@ -27,12 +42,92 @@ DashWindow::DashWindow(QTcpSocket* sock, QWidget *parent)
     ui->steerWheel->setEnabled(false);
     ui->gearPlate->setEnabled(false);
 
+    buildLamps();
+
+    // 链路状态：连上就一直显示"在线"，断开立刻变灰。
+    // 仪表盘最怕"画面定住了但没人发现" —— 有一盏明确的链路灯，
+    // 演示时一眼就知道是车停了还是网络断了。
+    ui->linkStateLabel->setStyleSheet(
+        QStringLiteral("color:#33D17A;font-size:12px;font-weight:600;letter-spacing:1px;"));
+    connect(socket, &QTcpSocket::disconnected, this, [this]() {
+        ui->linkStateLabel->setText(QStringLiteral("○ 已断开"));
+        ui->linkStateLabel->setStyleSheet(
+            QStringLiteral("color:#7A808A;font-size:12px;font-weight:600;letter-spacing:1px;"));
+    });
+
     connect(socket, &QTcpSocket::readyRead, this, &DashWindow::readyReadSlot);
 }
 
 DashWindow::~DashWindow()
 {
     delete ui;
+}
+
+void DashWindow::buildLamps()
+{
+    // 灯的顺序 = 真实仪表盘从左到右的阅读顺序：转向 → 灯光 → 制动 → 车况 → 故障。
+    //
+    // 门和安全带合成一个"车况"灯而不是各占一个：中屏顶栏的宽度是要留给车身图的，
+    // 十个灯会把它们挤成一条细缝。而且仪表盘本来就只该告诉驾驶员"有异常"，
+    // 具体哪扇门开着、哪个座位没系，车身图上已经用高亮和橙色标出来了。
+    struct Def { const char *key; const char *text; const char *color; };
+    static const Def defs[] = {
+        { "leftTurn",  "左转",   "#33D17A" },
+        { "rightTurn", "右转",   "#33D17A" },
+        { "hazard",    "双闪",   "#F5A623" },
+        { "lowBeam",   "近光",   "#4A9EFF" },
+        { "highBeam",  "远光",   "#4A9EFF" },
+        { "brake",     "刹车",   "#FF3A2A" },
+        { "handbrake", "手刹",   "#FF3A2A" },
+        { "body",      "车况",   "#F5A623" },
+        { "fault",     "故障",   "#FF3A2A" },
+    };
+
+    for (const Def &d : defs) {
+        auto *lb = new QLabel(QString::fromUtf8(d.text), ui->indicatorHost);
+        lb->setAlignment(Qt::AlignCenter);
+        lb->setFixedHeight(26);
+        lb->setMinimumWidth(48);
+        lb->setStyleSheet(lampStyle(false, QString::fromLatin1(d.color)));
+        ui->indicatorRow->addWidget(lb);
+
+        Lamp lamp;
+        lamp.widget = lb;
+        lamp.color  = QString::fromLatin1(d.color);
+        lamp.on     = false;
+        m_lamps.insert(QString::fromLatin1(d.key), lamp);
+    }
+    ui->indicatorRow->addStretch(1);   // 灯靠左排，右边留白，不要被拉伸成等分
+}
+
+void DashWindow::setLamp(const QString &key, bool on)
+{
+    auto it = m_lamps.find(key);
+    if (it == m_lamps.end() || it->on == on)
+        return;
+
+    it->on = on;
+    it->widget->setStyleSheet(lampStyle(on, it->color));
+}
+
+void DashWindow::refreshLamps(const CarFrame &f, const CarLights &disp)
+{
+    // 转向灯：双闪时左右灯其实都在闪，但仪表盘只该亮"双闪"一个指示，
+    // 否则三个绿灯一起跳，看不出到底是打了转向还是开了双闪。
+    setLamp("leftTurn",  disp.leftTurn  && !disp.hazard);
+    setLamp("rightTurn", disp.rightTurn && !disp.hazard);
+    setLamp("hazard",    disp.hazard);
+    setLamp("lowBeam",   disp.lowBeam);
+    setLamp("highBeam",  disp.highBeam);
+    setLamp("brake",     disp.brake);
+    setLamp("handbrake", disp.handbrake);
+
+    // 门 / 安全带聚合成一个"车况"灯 —— 仪表盘不需要告诉你是哪一扇门，
+    // 它的职责只是提醒"有情况"，具体位置在中间的车身图上看。
+    setLamp("body", disp.doorFL || disp.doorFR || disp.doorRL || disp.doorRR
+                    || !(disp.beltFL && disp.beltFR && disp.beltRL && disp.beltRR));
+
+    setLamp("fault", f.fault);
 }
 
 void DashWindow::readyReadSlot()
@@ -97,4 +192,8 @@ void DashWindow::refresh(const CarFrame& f)
     normalizeCarLights(disp);
 
     ui->carTop->setState(disp);
+
+    // 顶栏状态灯跟着同一份 disp 走 —— 车身图和指示灯说的是同一件事，
+    // 两处各算一遍迟早会不一致。
+    refreshLamps(f, disp);
 }

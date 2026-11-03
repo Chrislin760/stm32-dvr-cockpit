@@ -20,6 +20,11 @@ QT_END_NAMESPACE
  *   ③ 都没有 → 深灰底 + 音符符号（真实播放器没封面就这样）
  *
  * 图片按短边居中裁成正方形，不拉伸变形。
+ *
+ * 注意：候选文件必须用 QImageReader::canRead() 验证，不能只看 QFile::exists()。
+ * 从网页另存的图经常是「扩展名 .jpg、内容却是 WebP」，而 Qt 的 imageformats
+ * 插件默认只带 jpeg/gif/ico/svg，没有 webp 解码器 —— 这种文件 exists() 为真
+ * 但 QPixmap 加载失败，会直接把封面显示成空白。
  */
 class AlbumCover : public QWidget
 {
@@ -65,9 +70,6 @@ public:
 
     enum PlayMode { LIST_PLAY, LIST_LOOP, SING_LOOP, RAND_PLAY };
 
-    // 4-G+：主窗口每帧推车速过来，用于 SDVC（车速越高音量越大，补偿风噪）。
-    void setVehicleSpeed(double kmh);
-
 private:
     QString getTimeStr(qint64 ms);           // ms → "m:ss" 格式
     void    playSource();                    // 播放 data[pos]
@@ -76,9 +78,10 @@ private:
     void    loadList(const QString &path);   // 从文件加载歌单
     void    scanDefaultDir();                // 扫描 D:/Music/*.mp3
     void    refreshListModel();              // data → model 同步显示
+    void    syncListSelection();             // 让列表高亮跟随当前播放索引 pos
     void    updateSongInfo();                // 歌手/格式/码率/大小/时长
     QString bitrateStr();                    // 码率估算（文件大小 / 时长）
-    void    applyVolume();                   // 实际音量 = 基准 × SDVC 补偿
+    QString artistStr();                     // 歌手：元数据 → 文件名 → 未知
 
 private slots:
     // ---- 按钮槽（必须声明在 slots: 下，connectSlotsByName 才能自动连）----
@@ -111,13 +114,6 @@ private:
     QStringList     data;      // 歌曲文件完整路径
     int             pos = -1;  // 当前播放索引，-1 = 没选
     bool            m_muted = false;
-
-    // ---- 4-G+：音量与 SDVC ----
-    // m_userVolume 是用户在滑块上设的【基准】音量（0~1）。
-    // 实际输出 = m_userVolume × 车速补偿系数（1.00~1.30），封顶 1.0。
-    // 分开存的原因是：滑块只能显示基准值，否则车速一变滑块自己跑，用户拖不动。
-    double          m_userVolume   = 0.80;
-    double          m_vehicleSpeed = 0.0;
 };
 
 #endif // MUSICPLAYERDIALOG_H

@@ -1,5 +1,6 @@
 #include "sessionwindow.h"
 #include "ui_sessionwindow.h"
+#include "themehelper.h"
 #include <QHeaderView>
 #include <QTableWidgetItem>
 #include <QSqlQuery>
@@ -8,6 +9,7 @@
 #include <QFileDialog>
 #include <QDateTime>
 #include <QMessageBox>
+#include <QLabel>
 
 // ---------------------------------------------------------------------------
 // 4-C：CSV 三个小工具
@@ -97,17 +99,28 @@ SessionWindow::SessionWindow(QTcpSocket* sock, QWidget *parent)
     , m_sock(sock)
 {
     ui->setupUi(this);
+
+    // 这个窗口的 parent 是 nullptr（构造参数默认值），它是个独立的顶层窗口，
+    // 所以【不会】继承主窗口的样式表 —— 主窗口套了主题它还是系统默认的白底。
+    // QSS 是逐窗口生效的，独立窗口必须自己再套一次。
+    applyTheme(this);
+
     setWindowTitle("车辆数据 - " + sock->peerAddress().toString());
 
-    // 12 列：第 0 列时间戳，后面 11 列车辆状态
+    // 12 列：第 0 列时间戳，后面 11 列车辆状态。
+    //
+    // 表头用中文而不是数据库里的列名（acc / leftT / lowB…）：
+    // 这张表是演示时给别人看的，不是给写 SQL 的人看的。带单位的表头
+    // 还能省掉"这个 87 是 87% 还是 87 km/h"的追问 —— 面试现场没时间解释。
     ui->tableWidget->setColumnCount(12);
     ui->tableWidget->setHorizontalHeaderLabels(
         {
-            "time",
-            "speed","acc","brake","clutch","gear","wheel",
-            "leftT","rightT","brakeL","lowB","highB"
+            "时间",
+            "车速(km/h)", "油门(%)", "刹车(%)", "离合(%)",
+            "挡位", "方向盘(°)",
+            "左转灯", "右转灯", "刹车灯", "近光灯", "远光灯"
         });
-    // 列宽策略：12 列全部 Stretch 会把窗口宽度平分，778px / 12 ≈ 64px，
+    // 列宽策略：12 列全部 Stretch 会把窗口宽度平分，940px / 12 ≈ 78px，
     // 时间列 "2026-10-29 22:11:55.123" 根本装不下，显示成 "2026-1..."。
     // 时间又是唯一"无法从别处推断"的列，截断了整张表就失去时序意义。
     //
@@ -120,10 +133,21 @@ SessionWindow::SessionWindow(QTcpSocket* sock, QWidget *parent)
     //   正确做法：列宽只在初始化时【算一次】，之后用固定像素 + 允许用户自己拖。
     //   时间字符串是定宽的（"yyyy-MM-dd hh:mm:ss.zzz" 恒定 23 字符），
     //   所以 178px 一次到位，永远不用重算。
+    //
+    //   改成中文表头之后，"车速(km/h)" 这类宽字头比原来的 "speed" 占地方，
+    //   所以不再用 Stretch 平分，而是逐列给固定宽度：时间列保持 196px，
+    //   其余列按"表头文字放得下 + 数值居中"给 56~92px，最后一列 Stretch 填满余量。
+    //
+    //   为什么时间列从 160 加到 196：
+    //     "yyyy-MM-dd hh:mm:ss.zzz" 是 23 个字符，13px 字号下实测要 180px 左右，
+    //     160px 会把尾巴吃掉，显示成 "2026-10-31 ..."。而这一列恰恰是整张表里
+    //     唯一没法从别的列推回去的信息，截断之后"哪条在前哪条在后"就看不出来了。
     QHeaderView *hdr = ui->tableWidget->horizontalHeader();
-    hdr->setSectionResizeMode(QHeaderView::Stretch);        // 其余 11 列随窗口平分
-    hdr->setSectionResizeMode(0, QHeaderView::Interactive); // 时间列固定宽度，但用户可拖
-    hdr->resizeSection(0, 178);
+    hdr->setSectionResizeMode(QHeaderView::Interactive);
+    hdr->setStretchLastSection(true);
+    const int kWidths[12] = {196, 84, 68, 68, 68, 52, 84, 60, 60, 60, 60, 60};
+    for (int c = 0; c < 12; ++c)
+        hdr->resizeSection(c, kWidths[c]);
 
     // 槽名 exportCsv 不带 on_xxx_clicked 前缀，所以 uic 的自动连接抓不到，
     // 必须自己 connect（写成 on_btn_exportCsv_clicked() 才能自动连）。
@@ -238,6 +262,36 @@ void SessionWindow::setSkippedCount(quint64 skipped)
 {
     m_skipped = skipped;
     updateCountLabel();
+}
+
+void SessionWindow::setLinkStatus(bool cockpit, bool dash)
+{
+    setDot(ui->dotCockpitLabel, cockpit, QStringLiteral("座舱"));
+    setDot(ui->dotDashLabel,    dash,    QStringLiteral("仪表盘"));
+}
+
+/** 状态灯的两套样式：接入 = 绿点，未接入 = 灰点。 */
+void SessionWindow::setDot(QLabel *lb, bool online, const QString &name)
+{
+    if (!lb)
+        return;
+
+    lb->setText(QStringLiteral("%1 %2%3")
+                    .arg(online ? QStringLiteral("●") : QStringLiteral("○"))
+                    .arg(name)
+                    .arg(online ? QStringLiteral("已接入") : QStringLiteral("未接入")));
+
+    if (online) {
+        lb->setStyleSheet(QStringLiteral(
+            "color:#33D17A;background-color:#152A20;border:1px solid #2A5540;"
+            "border-radius:11px;padding:3px 10px;font-size:12px;font-weight:600;"
+            "letter-spacing:1px;"));
+    } else {
+        lb->setStyleSheet(QStringLiteral(
+            "color:#6B7280;background-color:#15161A;border:1px solid #2A2C32;"
+            "border-radius:11px;padding:3px 10px;font-size:12px;font-weight:600;"
+            "letter-spacing:1px;"));
+    }
 }
 
 void SessionWindow::updateCountLabel()
